@@ -141,13 +141,13 @@ Chrysler, so please do not ask for them here.
 
 ## Status, and an invitation
 
-I am not a programmer. The code and documents were written with Claude, an AI by
+I am not a skilled programmer. The code and documents were written with Claude, an AI by
 Anthropic; I supplied the idea, the hardware and the measurements from it. It has
 **not yet been reviewed by a human programmer**, which 86Box rightly asks for, so
 it has not been submitted to them.
 
 If you want to review it, improve it or bring it into 86Box, please do. You do
-not need to ask me.
+not need to ask me, but please do credit me.
 
 ## License
 
