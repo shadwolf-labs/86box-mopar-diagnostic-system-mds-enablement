@@ -1,0 +1,97 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          IBM PS/2 Image Adapter/A: display processor (DCP).
+ *
+ *          A 32-bit processor with 16-bit instruction words, described in
+ *          A. Gay, "A VLSI display controller and processor", COMPEURO 89
+ *          (cited as DCP). The opcode numbers were never published; see
+ *          vid_ibm_dcp.c.
+ *
+ *          The core knows nothing about 86Box or the rest of the card. It
+ *          reaches the outside through the callbacks in dcp_bus_t.
+ *
+ * Authors: shadwolf-labs, written with Claude (Anthropic).
+ *
+ *          Copyright 2026 shadwolf-labs.
+ */
+#ifndef VIDEO_IBM_DCP_H
+#define VIDEO_IBM_DCP_H
+
+#include <stdint.h>
+
+#define DCP_STACK_SIZE 128 /* DCP: hardware return stack */
+#define DCP_IO_SIZE    128 /* DCP: local I/O locations */
+
+/* Local I/O locations handled by the core itself. */
+enum {
+    DCP_IO_FLAGS = 0x00, /* user flags 0-15, control bits 16-31 */
+    DCP_IO_RH    = 0x08, /* high product or remainder */
+    DCP_IO_RL    = 0x09, /* low product or quotient */
+    DCP_IO_HOST  = 0x0c, /* any write interrupts the host */
+    DCP_IO_LOOP  = 0x0d, /* loop counter */
+    DCP_IO_SCAN  = 0x0f  /* leading zeros of the last result */
+};
+
+#define DCP_FLAG_IE        (1u << 16) /* interrupts enabled */
+#define DCP_FLAG_17        (1u << 17) /* CARD: reads 1; purpose unknown */
+#define DCP_FLAG_ATTN      (1u << 21) /* attention from the host */
+#define DCP_FLAG_ATTN_MASK (1u << 22) /* attention enabled */
+
+typedef enum dcp_stop_t {
+    DCP_RUNNING = 0,
+    DCP_STOP_UNKNOWN, /* instruction not implemented; pc points at it */
+    DCP_STOP_STACK    /* return stack over- or underflow */
+} dcp_stop_t;
+
+typedef struct dcp_bus_t {
+    /* Byte address in instruction RAM; words are as the host wrote them. */
+    uint16_t (*fetch)(void *priv, uint32_t addr);
+    /* Data memory. size is 1, 2 or 4; bit 31 of addr selects the Micro
+       Channel (DCP). Values are in the processor's big-endian view. */
+    uint32_t (*read)(void *priv, uint32_t addr, int size);
+    void (*write)(void *priv, uint32_t addr, uint32_t val, int size);
+    /* Local I/O other than the locations the core owns. */
+    uint32_t (*io_read)(void *priv, uint8_t reg);
+    void (*io_write)(void *priv, uint8_t reg, uint32_t val);
+    /* External branch conditions 8-15. */
+    int (*condition)(void *priv, int cond);
+    /* One step of a line; diagonal is the outcome of the error test. */
+    void (*line_step)(void *priv, int diagonal);
+    void *priv;
+} dcp_bus_t;
+
+typedef struct dcp_t {
+    uint32_t   r[16];
+    uint32_t   flags;
+    uint32_t   rh;
+    uint32_t   rl;
+    uint32_t   loop;
+    uint32_t   pc; /* byte address */
+    uint32_t   stack[DCP_STACK_SIZE];
+    uint32_t   sp;
+    uint8_t    eq; /* condition state */
+    uint8_t    neg;
+    uint8_t    lt;
+    uint8_t    gt;
+    uint8_t    carry;
+    uint8_t    overflow;
+    uint32_t   result; /* last result, for DCP_IO_SCAN */
+    uint32_t   clock; /* cycles executed, free-running */
+    uint32_t   store_done; /* when the last store to memory is finished */
+    dcp_stop_t stop;
+    dcp_bus_t  bus;
+} dcp_t;
+
+extern void dcp_reset(dcp_t *dcp);
+/* Latch an attention from the host. */
+extern void dcp_attention(dcp_t *dcp);
+/* Execute for about count cycles and return the number used. */
+extern int dcp_run(dcp_t *dcp, int count);
+
+#endif /*VIDEO_IBM_DCP_H*/

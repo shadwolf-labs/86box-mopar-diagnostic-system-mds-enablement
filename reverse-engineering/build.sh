@@ -1,0 +1,1 @@
+cd /home/claude/src/86Box && gcc -std=c11 -O2 -g -Wall -Wextra -Werror -shared -fPIC -Isrc/include -o /home/claude/ia/re/libia.so src/video/vid_ibm_ia_host.c src/video/vid_ibm_dcp.c src/video/vid_ibm_ia_pixel.c /home/claude/ia/re/shim.c

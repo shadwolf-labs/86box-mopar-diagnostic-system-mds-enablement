@@ -1,0 +1,314 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Tests for the IBM PS/2 Image Adapter/A without its processor. The
+ *          expected values marked CARD were read from a real card, those
+ *          marked ROM are the ones its self-test compares with.
+ *
+ * Authors: shadwolf-labs, written with Claude (Anthropic).
+ *
+ *          Copyright 2026 shadwolf-labs.
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <86box/vid_ibm_ia_host.h>
+#include <86box/vid_ibm_ia_pixel.h>
+
+static int failures = 0;
+
+#define CHECK(cond)                                                   \
+    do {                                                              \
+        if (!(cond)) {                                                \
+            printf("%s:%d: failed: %s\n", __FILE__, __LINE__, #cond); \
+            failures++;                                               \
+        }                                                             \
+    } while (0)
+
+static void
+test_pos(ia_host_t *ia)
+{
+    CHECK(ia_host_pos_read(ia, 0x100) == 0xf0);
+    CHECK(ia_host_pos_read(ia, 0x101) == 0x8d);
+    ia_host_pos_write(ia, 0x100, 0x55); /* the ID is read-only */
+    CHECK(ia_host_pos_read(ia, 0x100) == 0xf0);
+
+    CHECK(!ia_host_enabled(ia));
+    ia_host_pos_write(ia, 0x102, 0x1d);
+    CHECK(ia_host_enabled(ia));
+
+    ia_host_pos_write(ia, 0x103, 0x00);
+    CHECK(ia_host_io_base(ia) == 0x1d00);
+    CHECK(ia_host_window_base(ia) == 0xc1000);
+    ia_host_pos_write(ia, 0x103, 0x7b); /* 4D00h, segment DE00h */
+    CHECK(ia_host_io_base(ia) == 0x4d00);
+    CHECK(ia_host_window_base(ia) == 0xdf000);
+}
+
+static void
+test_window(ia_host_t *ia)
+{
+    ia_host_io_write(ia, IA_REG_PAGE, 2);
+    ia_host_io_write(ia, IA_REG_MODE, 0x63);
+    ia_host_window_writew(ia, 0x010, 0x12a5);
+    CHECK(ia->code[0x2010] == 0xa5);
+    CHECK(ia->code[0x2011] == 0x12);
+    ia_host_window_write(ia, 0x013, 0x77); /* fills the whole word */
+    CHECK(ia->code[0x2012] == 0x77);
+    CHECK(ia->code[0x2013] == 0x77);
+    CHECK(ia->local[0x2010] == 0x00);
+
+    ia_host_io_write(ia, IA_REG_MODE, 0x61);
+    CHECK(ia_host_window_read(ia, 0x010) == 0x00);
+    ia_host_window_write(ia, 0x010, 0x5a);
+    CHECK(ia->local[0x2010] == 0x5a);
+
+    ia_host_io_write(ia, IA_REG_PAGE, 0x100); /* bank 1 is not fitted */
+    ia_host_window_write(ia, 0x000, 0x12);
+    CHECK(ia_host_window_read(ia, 0x000) == 0xff);
+}
+
+static void
+test_registers(ia_host_t *ia)
+{
+    ia_host_raise(ia, IA_STATUS_DCP);
+    CHECK(ia_host_io_read(ia, IA_REG_STATUS) & IA_STATUS_DCP);
+    CHECK(!ia_host_irq(ia));
+    ia_host_io_write(ia, IA_REG_ENABLE, IA_STATUS_DCP);
+    CHECK(ia_host_irq(ia));
+    ia_host_io_write(ia, IA_REG_STATUS, IA_STATUS_DCP);
+    CHECK(!ia_host_irq(ia));
+
+    ia_host_io_write(ia, IA_REG_CONTROL, IA_CONTROL_RUN);
+    CHECK(ia->running);
+    CHECK(ia_host_io_read(ia, IA_REG_CONTROL) == IA_CONTROL_RUN);
+    ia_host_io_write(ia, IA_REG_CONTROL, IA_CONTROL_RUN | IA_CONTROL_ATTN);
+    CHECK(ia->running);
+    CHECK(ia->dcp.flags & DCP_FLAG_ATTN);
+    ia_host_io_write(ia, IA_REG_CONTROL, IA_CONTROL_HALT | IA_CONTROL_RUN);
+    CHECK(!ia->running);
+    CHECK(ia_host_io_read(ia, IA_REG_CONTROL) == 0);
+
+    /* Halting keeps the program counter; the reset register clears it. */
+    ia->dcp.pc = 0x100;
+    ia_host_io_write(ia, IA_REG_CONTROL, IA_CONTROL_RUN);
+    CHECK(ia->dcp.pc == 0x100);
+    ia_host_io_write(ia, IA_REG_RESET, 1);
+    CHECK(ia->dcp.pc == 0);
+
+    /* Every offset is safe, including out-of-range ones. */
+    for (uint32_t i = 0; i < 0x10000; i += 2) {
+        ia_host_io_write(ia, i, 0xffff);
+        (void) ia_host_io_read(ia, i);
+    }
+    ia_host_window_write(ia, 0xffffffff, 0xff);
+    (void) ia_host_window_read(ia, 0xffffffff);
+}
+
+/* The ROM: its first bank is below the window, the mode register picks others. */
+static void
+test_rom(ia_host_t *ia)
+{
+    for (uint32_t i = 0; i < IA_ROM_SIZE; i++)
+        ia->rom[i] = i / IA_WINDOW_SIZE;
+    for (int bank = 0; bank < 4; bank++) {
+        ia_host_io_write(ia, IA_REG_MODE, bank << IA_MODE_BANK_SHIFT);
+        CHECK(ia_host_window_read(ia, 0x123) == ((bank + 1) & 3));
+    }
+    ia_host_io_write(ia, IA_REG_MODE, 0x40);
+    CHECK(ia_host_window_read(ia, 0x123) == 0xff);
+}
+
+/* The display registers, reached from the PC side. */
+static void
+ds(ia_host_t *ia, uint8_t index, uint16_t val)
+{
+    ia_host_io_write(ia, IA_REG_INDEX, index);
+    ia_host_io_write(ia, IA_REG_DATA, val);
+}
+
+static void
+spd(ia_host_t *ia, uint8_t index, uint8_t val)
+{
+    ia_host_io_write(ia, IA_REG_SPD_INDEX, index);
+    ia_host_io_write(ia, IA_REG_SPD_DATA, val);
+}
+
+static void
+test_index_step(ia_host_t *ia)
+{
+    /* bit 4 of the index makes it move on */
+    ia_host_io_write(ia, IA_REG_INDEX, 0x30);
+    ia_host_io_write(ia, IA_REG_DATA, 0x1111);
+    ia_host_io_write(ia, IA_REG_DATA, 0x2222);
+    ia_host_io_write(ia, IA_REG_INDEX, 0x21);
+    CHECK(ia_host_io_read(ia, IA_REG_DATA) == 0x2222);
+    CHECK(ia_host_io_read(ia, IA_REG_DATA) == 0x2222);
+}
+
+static void
+set_640x480(ia_host_t *ia)
+{
+    static const uint16_t mode[14] = { 0x31f, 0x297, 0x28f, 0x8f7, 0x20c, 0x1f1, 0x1ef, 0x813, 0, 0, 0x28f, 0x70cb, 0xee3, 7 };
+
+    for (int i = 0; i < 14; i++)
+        ds(ia, i, mode[i]);
+    spd(ia, IA_SPD_MASK1, 0);
+    spd(ia, IA_SPD_MASK2, 0);
+    spd(ia, IA_SPD_FORMAT, 0x27);
+    spd(ia, IA_SPD_CLOCK, 0x47);
+}
+
+/* Checksum of one frame, taken from one vertical blanking to the next. */
+static uint32_t
+checksum(ia_host_t *ia)
+{
+    while (ia->frame_pos >= ia->frame_active)
+        ia_host_run(ia, 64);
+    while (ia->frame_pos < ia->frame_active)
+        ia_host_run(ia, 64);
+    spd(ia, IA_SPD_CHECKSUM, 1);
+    while (ia->frame_pos >= ia->frame_active)
+        ia_host_run(ia, 64);
+    while (ia->frame_pos < ia->frame_active)
+        ia_host_run(ia, 64);
+    spd(ia, IA_SPD_CHECKSUM, 0);
+    return ia->checksum;
+}
+
+static uint8_t
+fold(uint32_t sum)
+{
+    return (sum >> 16) ^ (sum >> 8) ^ sum;
+}
+
+static void
+test_display(ia_host_t *ia)
+{
+    set_640x480(ia);
+    /* CARD: 11.665 ms */
+    CHECK((ia->frame_cycles > 97100) && (ia->frame_cycles < 97300));
+
+    /* CARD: a black picture, and a palette of a single color */
+    memset(ia->local, 0, IA_BANK_SIZE);
+    for (int i = 0; i < 256 * 3; i++)
+        ia->palette[i] = i / 3;
+    CHECK(checksum(ia) == 0x465507);
+    for (int i = 0; i < 256 * 3; i++)
+        ia->palette[i] = 1 << (i % 3);
+    CHECK(checksum(ia) == 0x2e9854);
+
+    /* ROM: the palette its memory test loads, with the first color black, and
+       pictures that count up, count down, and are black */
+    for (int i = 0; i < 256 * 3; i++)
+        ia->palette[i] = (i < 3) ? 0 : (i - 2);
+    for (uint32_t i = 0; i < IA_BANK_SIZE; i++)
+        ia->local[i ^ 1] = i;
+    CHECK(fold(checksum(ia)) == 0x6a);
+    for (uint32_t i = 0; i < IA_BANK_SIZE; i++)
+        ia->local[i ^ 1] = ~i;
+    CHECK(fold(checksum(ia)) == 0xfa);
+    memset(ia->local, 0, IA_BANK_SIZE);
+    CHECK(fold(checksum(ia)) == 0x14);
+
+    /* A color is stored once it is complete. */
+    spd(ia, IA_SPD_PALETTE_INDEX, 9);
+    memset(&ia->palette[27], 0x77, 3);
+    spd(ia, IA_SPD_PALETTE_DATA, 1);
+    spd(ia, IA_SPD_PALETTE_DATA, 2);
+    CHECK(ia->palette[27] == 0x77);
+    spd(ia, IA_SPD_PALETTE_DATA, 3);
+    CHECK((ia->palette[27] == 1) && (ia->palette[28] == 2) && (ia->palette[29] == 3));
+}
+
+/* Draw one pixel of 8 bits over the value d and return the result. */
+static uint8_t
+draw_over(ia_host_t *ia, uint8_t d, uint8_t s, int function)
+{
+    ia->local[1]                 = d; /* pixel 0; the bytes of a halfword are exchanged */
+    ia->dcp_io[IA_PIX_DST]       = 0;
+    ia->dcp_io[IA_PIX_DST_MODE]  = 0xf03;
+    ia->dcp_io[IA_PIX_FG_COLOR]  = s;
+    ia->dcp_io[IA_PIX_FG_MIX]    = function;
+    ia_pixel_command(ia, 0x60, 0);
+    return ia->local[1];
+}
+
+static void
+test_drawing(ia_host_t *ia)
+{
+    /* CARD: mixes 16-31 of a source 5Ah with 40h and with C4h */
+    static const uint8_t mixed[16][2] = {
+        { 0x40, 0x5a }, { 0x1a, 0x96 }, { 0xe6, 0x6a }, { 0x9a, 0x1e }, { 0x5a, 0xc4 }, { 0x0d, 0xcb }, { 0xf3, 0x35 }, { 0x4d, 0x8f },
+        { 0x00, 0xff }, { 0x1a, 0x00 }, { 0x00, 0x6a }, { 0x9a, 0xff }, { 0x00, 0x00 }, { 0x0d, 0x00 }, { 0x00, 0x35 }, { 0x4d, 0x8f }
+    };
+    /* CARD: which of 3Fh, 40h and 41h compare functions 0-7 let change at 40h */
+    static const uint8_t compared[8] = { 7, 0, 1, 6, 2, 5, 4, 3 };
+
+    ia->dcp_io[IA_PIX_PLANES]     = 0xff;
+    ia->dcp_io[IA_PIX_DST_PITCH]  = 64;
+    ia->dcp_io[IA_PIX_COMPARE_FN] = 0;
+    for (int i = 0; i < 16; i++) {
+        CHECK(draw_over(ia, 0x40, 0x5a, 16 + i) == mixed[i][0]);
+        CHECK(draw_over(ia, 0xc4, 0x5a, 16 + i) == mixed[i][1]);
+    }
+    CHECK(draw_over(ia, 0x40, 0x5a, 6) == 0x1a);
+
+    ia->dcp_io[IA_PIX_COMPARE] = 0x40;
+    for (int i = 0; i < 8; i++) {
+        ia->dcp_io[IA_PIX_COMPARE_FN] = i;
+        for (int j = 0; j < 3; j++)
+            CHECK((draw_over(ia, 0x3f + j, 0x99, 5) == 0x99) == ((compared[i] >> j) & 1));
+    }
+    ia->dcp_io[IA_PIX_COMPARE_FN] = 0;
+
+    /* CARD: the pattern is the low 16 bits, high bit first */
+    ia->dcp_io[IA_PIX_DST]      = 0;
+    ia->dcp_io[IA_PIX_FG_MIX]   = 5;
+    ia->dcp_io[IA_PIX_BG_MIX]   = 5;
+    ia->dcp_io[IA_PIX_FG_COLOR] = 1;
+    ia->dcp_io[IA_PIX_BG_COLOR] = 0;
+    ia->dcp_io[IA_PIX_PATTERN]  = 0xffff8001;
+    ia_pixel_command(ia, 0x75, 16);
+    CHECK((ia->local[0 ^ 1] == 1) && (ia->local[1 ^ 1] == 0) && (ia->local[15 ^ 1] == 1) && (ia->local[16 ^ 1] == 1));
+    CHECK(ia->dcp_io[IA_PIX_DST] == 17);
+
+    /* CARD: a run longer than the buffer of 64 bytes replaces its beginning */
+    for (int i = 0; i < 256; i++)
+        ia->local[i ^ 1] = i;
+    ia->dcp_io[IA_PIX_SRC]       = 0;
+    ia->dcp_io[IA_PIX_SRC_MODE]  = 0xf03;
+    ia->dcp_io[IA_PIX_SRC_PITCH] = 64;
+    ia->dcp_io[IA_PIX_DST]       = 0x1000;
+    ia_pixel_command(ia, 0x7d, 64);
+    ia_pixel_command(ia, 0x79, 64);
+    CHECK((ia->local[0x1000 ^ 1] == 64) && (ia->local[0x1001 ^ 1] == 65) && (ia->local[0x1002 ^ 1] == 2));
+    CHECK(ia->dcp_io[IA_PIX_SRC] == 65);
+}
+
+int
+main(void)
+{
+    ia_host_t ia;
+
+    if (!ia_host_init(&ia, 0x01))
+        return 1;
+    test_pos(&ia);
+    test_window(&ia);
+    test_registers(&ia);
+    test_rom(&ia);
+    test_index_step(&ia);
+    test_display(&ia);
+    test_drawing(&ia);
+    ia_host_reset(&ia);
+    CHECK(!ia_host_enabled(&ia));
+    ia_host_close(&ia);
+
+    printf("%s\n", failures ? "FAIL" : "PASS");
+    return failures != 0;
+}

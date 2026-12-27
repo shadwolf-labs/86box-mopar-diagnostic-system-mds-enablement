@@ -1,0 +1,25 @@
+diff --git a/src/device/kbc_at_ctrl.c b/src/device/kbc_at_ctrl.c
+index 98ff2b0..b8afe30 100644
+--- a/src/device/kbc_at_ctrl.c
++++ b/src/device/kbc_at_ctrl.c
+@@ -2577,10 +2577,16 @@ kbc_at_process_cmd(void *priv)
+                 dev->mem[0x2b] = 0x20;
+                 dev->mem[0x2c] = 0x15;
+ 
+-                if (dev->ports[0] != NULL)
+-                    dev->ports[0]->out_new = -1;
+-                if (dev->ports[1] != NULL)
+-                    dev->ports[1]->out_new = -1;
++                /* The PS/2 controller holds both clock lines low here (command byte 30h), and a
++                   device keeps a byte that it cannot send until its clock is released. So the
++                   completion code (AAh) of a keyboard that has finished its power-on test must
++                   still arrive afterwards: the IBM PS/2 BIOS waits up to 22 seconds for it. */
++                if (!(dev->misc_flags & FLAG_PS2)) {
++                    if (dev->ports[0] != NULL)
++                        dev->ports[0]->out_new = -1;
++                    if (dev->ports[1] != NULL)
++                        dev->ports[1]->out_new = -1;
++                }
+                 kbc_at_queue_reset(dev);
+ 
+                 kbc_at_queue_add(dev, 0x55);
