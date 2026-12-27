@@ -27,27 +27,27 @@ and IBM's driver run **unmodified**, from copies of my machine's own disk and CD
 
 ### Starting
 
-| | |
+| The PS/2 counts its memory (VGA picture, passed through the card) | The MDS starts, in the card's own 1600x1200 picture |
 |---|---|
-| ![Memory test](screenshots/01-memory-test.png) | ![Starting the CD-ROM manager](screenshots/02-starting-cd-rom-manager.png) |
-| The PS/2 counts its memory. The VGA picture passes through the card | The card's own 1600x1200 picture takes over |
-| ![Indexing](screenshots/03-indexing.png) | |
-| Indexing the diagnostic procedures | |
+| ![The PS/2 counts its memory (VGA picture, passed through the card)](screenshots/01-memory-test.png) | ![The MDS starts, in the card's own 1600x1200 picture](screenshots/02-starting-cd-rom-manager.png) |
 
 ### Main menu
 
-![Main menu](screenshots/04-main-menu.png)
+![Main menu](screenshots/03-main-menu.png)
 
 ### Some of its menus
 
-| | |
-|---|---|
-| ![Diagnostic menu](screenshots/05-diagnostic-menu.png) | ![Technical Information Library](screenshots/06-technical-information-library.png) |
 | Diagnostics | Technical Information Library |
-| ![Model year](screenshots/07-library-model-year.png) | ![System support](screenshots/08-system-support.png) |
-| Choosing a model year in the library | System support |
-| ![System training](screenshots/09-system-training.png) | |
-| System training | |
+|---|---|
+| ![Diagnostics](screenshots/04-diagnostic-menu.png) | ![Technical Information Library](screenshots/05-technical-information-library.png) |
+
+| Library: finding a document | Library: choosing a model year |
+|---|---|
+| ![Library: finding a document](screenshots/06-library-select-document.png) | ![Library: choosing a model year](screenshots/07-library-model-year.png) |
+
+| System support | System training |
+|---|---|
+| ![System support](screenshots/08-system-support.png) | ![System training](screenshots/09-system-training.png) |
 
 The library's viewer for scanned service bulletins works too. It is not shown
 here because the bulletins are Chrysler's documents.
