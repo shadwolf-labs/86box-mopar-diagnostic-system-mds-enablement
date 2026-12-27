@@ -56,8 +56,10 @@ self-test. That one takes 190 ms; in 86Box it is instant.
 
 **How old it is:** the wait is there in releases 3.11 (November 2022), 4.0, 4.2.1,
 5.3 and 6.0, 25 s between the memory count and the next message in the three
-newer ones. The line named above dates from the rewrite of April 2023, so 3.11
-loses the byte in another way. Related: commit `2f95d44f` (August 2026) fixed the
+newer ones. Releases before 3.11 were not tried. The line named above dates from
+the rewrite of April 2023 (commit `06fc5e9d`), and the keyboard's instant power-on
+test in its present form from January 2024 (`937e2a52`). 3.11 is older than both,
+so it loses the byte in another way, which was not looked into. Related: commit `2f95d44f` (August 2026) fixed the
 order of a pending mouse byte on the PS/ValuePoint, in the same code.
 
 **What the keyboard does with a byte it cannot send** (same machine): it was
