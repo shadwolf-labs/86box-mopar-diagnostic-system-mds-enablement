@@ -794,9 +794,13 @@ execute(dcp_t *dcp, uint16_t op)
         case 0xa:
             if ((op & 0xf600) == 0xa200)
                 return op_sequencer(dcp, op);
-            if ((op & 0xf600) == 0xa600) { /* call the address in a register */
+            if ((op & 0xf400) == 0xa400) {
+                /* A6: call the address in a register. A4: jump to it, as bit 9
+                   is what makes the difference (an inference, not measured; only
+                   the later drivers use it). */
                 if (condition(dcp, (op >> 4) & 31) ^ ((op >> 11) & 1)) {
-                    push(dcp, dcp->pc);
+                    if (op & 0x0200)
+                        push(dcp, dcp->pc);
                     dcp->pc = dcp->r[r];
                 }
                 return 1;
@@ -843,7 +847,7 @@ dcp_reset(dcp_t *dcp)
 
     memset(dcp, 0, sizeof(dcp_t));
     dcp->bus   = bus;
-    dcp->flags = DCP_FLAG_17;
+    dcp->flags = DCP_FLAG_WATCH_OWN; /* CARD */
     set_result(dcp, 0);
 }
 

@@ -134,8 +134,9 @@ ds_register(ia_host_t *ia, uint8_t *index)
 }
 
 /* The number of the color at pixel x of line y of the card's own picture.
-   CARD: with SPD 2 and 3 all ones the picture is black; it is assumed that a 1
-   in either masks a bit. */
+   CARD: with SPD 2 or 3 all ones the picture is black. A 1 in SPD 2 is taken to
+   mask a bit. Of SPD 3 only bits 0-3 count, and all four of them are enough for
+   a black picture; what each does is not known. Software leaves both at 0. */
 static uint8_t
 picture_pixel(const ia_host_t *ia, int x, int y)
 {
@@ -143,12 +144,14 @@ picture_pixel(const ia_host_t *ia, int x, int y)
     const int      shift = 3 - log2;
     const int      bpp   = 1 << log2;
     const uint32_t start = ((uint32_t) ia->ds_reg[IA_DS_START_HIGH] << 16) | ia->ds_reg[IA_DS_START_LOW];
-    const uint32_t pitch = (ia->ds_reg[IA_DS_PITCH] & 0x7ff) + 1;
+    const uint32_t pitch = ((ia->ds_reg[IA_DS_PITCH] | 1) & 0x7ff) + 1; /* CARD: bit 0 is always 1 */
     const uint32_t pixel = y * pitch + x;
     const uint8_t  byte  = ia->local[((start + (pixel >> shift)) ^ 1) & (IA_BANK_SIZE - 1)];
     const int      pos   = 8 - bpp - (int) ((pixel & ((1u << shift) - 1)) * bpp);
 
-    return (byte >> pos) & ((1 << bpp) - 1) & ~(ia->spd[IA_SPD_MASK1] | ia->spd[IA_SPD_MASK2]);
+    if ((ia->spd[IA_SPD_MASK2] & 0x0f) == 0x0f)
+        return 0;
+    return (byte >> pos) & ((1 << bpp) - 1) & ~ia->spd[IA_SPD_MASK1];
 }
 
 /* Length of a displayed frame (of a field, if interlaced) and of the part of
@@ -179,7 +182,11 @@ update_frame_length(ia_host_t *ia)
    red, green and blue of every pixel are added into its upper, middle and
    lower byte. It starts with all ones. CARD: found by comparing all
    polynomials with checksums read from a card. The six values in the ROM
-   agree as well. */
+   agree as well.
+
+   All of those were of pictures in one color. CARD: for pictures full of
+   different colors the card gives other values, by a rule that was not found.
+   Only the self-test uses the checksum, and it passes. */
 static void
 add_frame_to_checksum(ia_host_t *ia)
 {
@@ -253,31 +260,75 @@ spd_read(ia_host_t *ia, uint8_t index)
         case IA_SPD_CHECKSUM:
             return ia->checksum >> (16 - 8 * part);
         case IA_SPD_MONITOR:
-            /* Compares the signals to the monitor: bit 2 is red above blue,
-               bit 3 green above blue. DRV: the ROM tests eight colors. */
+            /* Compares the signals to the monitor. CARD: these rules give what
+               was read for 27 colors. The ROM tests eight of them. */
             if (ia->frame_pos >= ia->frame_active)
                 return 0x30;
             line = (uint32_t) ((uint64_t) ia->frame_pos * ((ia->ds_reg[IA_DS_HEIGHT] & 0x7ff) + 1) / ia->frame_active);
             rgb  = &ia->palette[picture_pixel(ia, 0, line) * 3];
-            return 0x30 | ((rgb[0] > rgb[2]) << 2) | ((rgb[1] > rgb[2]) << 3);
+            val = 0;
+            if ((rgb[0] >= rgb[2]) && (rgb[0] > 0))
+                val |= 0x04;
+            if (rgb[1] > (2 * rgb[2]))
+                val |= 0x08;
+            if ((rgb[0] <= rgb[2]) && (rgb[0] < 0xff))
+                val |= 0x10;
+            if ((rgb[1] <= rgb[2]) && (rgb[1] < 0xff))
+                val |= 0x20;
+            return val;
         default:
             return ia->spd[index];
     }
 }
 
-/* DS chip status. Bit 13 is vertical blanking; the low bits are the index. The
-   other bits change with the display and are not known. */
+/* DS chip status. The low bits are the index, bits 11 to 14 say where the
+   picture has got to.
+
+   CARD: 1024 samples in each of two modes show bit 14 (horizontal blanking) and
+   bit 11 (horizontal sync) for as long and as often as registers 0 to 3 say.
+   IBM's program waits for bit 13 (vertical blanking). Bit 12 is taken to be
+   vertical sync, as registers 4 to 7 are for lines what 0 to 3 are for pixels:
+   the later drivers (version 2.10) wait for something of the kind, and get no
+   further if none of the bits but 13 ever changes. A sync pulse ends where the
+   low bits of the position are equal to those of register 3 or 7.
+
+   Not emulated: bit 9, which was set around the end of every other line at 1024
+   pixels and all the time at 1600, and bit 15, which only changed while no
+   mode was set. */
+static int
+in_sync(uint32_t pos, uint32_t start, uint32_t end, uint32_t mask)
+{
+    const uint32_t length = (end - start) & mask;
+
+    return (pos > start) && ((pos - start) <= length);
+}
+
 static uint16_t
 ds_status(const ia_host_t *ia, uint8_t index)
 {
-    return ((ia->frame_pos >= ia->frame_active) ? IA_DS_STATUS_BLANK : 0) | (index & 0x3f);
+    const uint32_t columns = (ia->ds_reg[IA_DS_ALL_COLUMNS] & 0xfff) + 1;
+    const uint32_t lines   = (ia->ds_reg[IA_DS_ALL_LINES] & 0xfff) + 1;
+    const uint64_t pixels  = (uint64_t) ia->frame_pos * columns * lines / ia->frame_cycles;
+    const uint32_t column  = (uint32_t) (pixels % columns);
+    const uint32_t line    = (uint32_t) (pixels / columns);
+    uint16_t       val     = index & 0x3f;
+
+    if (ia->frame_pos >= ia->frame_active)
+        val |= IA_DS_STATUS_BLANK;
+    if (column > (ia->ds_reg[IA_DS_WIDTH] & 0xfff))
+        val |= IA_DS_STATUS_HBLANK;
+    if (in_sync(column, ia->ds_reg[IA_DS_HSYNC] & 0xfff, ia->ds_reg[IA_DS_HSYNC_END], 0xff))
+        val |= IA_DS_STATUS_HSYNC;
+    if (in_sync(line, ia->ds_reg[IA_DS_VSYNC] & 0xfff, ia->ds_reg[IA_DS_VSYNC_END], 0x1f))
+        val |= IA_DS_STATUS_VSYNC;
+    return val;
 }
 
 static uint16_t
 ds_read(ia_host_t *ia, uint8_t *index)
 {
     const uint8_t reg = *index & 0x0f;
-    const int     odd = (*index < 0x20) && ((reg <= IA_DS_3) || (reg == IA_DS_PITCH));
+    const int     odd = (*index < 0x20) && ((reg <= IA_DS_HSYNC_END) || (reg == IA_DS_PITCH));
 
     /* CARD: bit 0 of these registers always reads as 1. */
     return *ds_register(ia, index) | odd;
@@ -382,6 +433,16 @@ ia_host_capture_line(ia_host_t *ia, uint32_t pixels)
     ia->capture_end    = wait;
 }
 
+/* CARD: the drawing unit works by itself. The processor goes on with its
+   program and only has to wait if it wants something of the unit, from 40h up,
+   before that has finished. */
+static void
+wait_for_drawing(ia_host_t *ia)
+{
+    if ((int32_t) (ia->drawing_done - ia->dcp.clock) > 0)
+        ia->dcp.clock = ia->drawing_done;
+}
+
 /* Local I/O. Locations that are not listed read back what was written. */
 static uint32_t
 ia_dcp_io_read(void *priv, uint8_t reg)
@@ -390,6 +451,8 @@ ia_dcp_io_read(void *priv, uint8_t reg)
 
     if ((reg >= 0x40) && (reg < 0x50))
         vga_finish_capture(ia, 1);
+    if (reg >= 0x40)
+        wait_for_drawing(ia);
 
     switch (reg) {
         case IA_IO_SPD_INDEX:
@@ -426,8 +489,10 @@ ia_dcp_io_write(void *priv, uint8_t reg, uint32_t val)
 {
     ia_host_t *ia = (ia_host_t *) priv;
 
-    if (reg >= 0x40)
+    if (reg >= 0x40) {
         vga_finish_capture(ia, 1);
+        wait_for_drawing(ia);
+    }
 
     ia->dcp_io[reg] = val;
     if (reg == IA_IO_DS_INDEX)
@@ -439,16 +504,17 @@ ia_dcp_io_write(void *priv, uint8_t reg, uint32_t val)
     if (reg == DCP_IO_HOST)
         ia_host_raise(ia, IA_STATUS_DCP);
     else if (reg >= 0x60)
-        ia->dcp.clock += ia_pixel_command(ia, reg, val);
+        ia->drawing_done = ia->dcp.clock + ia_pixel_command(ia, reg, val);
 }
 
 /* External branch conditions. 10 stays true until the PC has taken the last
    interrupt (DRV: the ROM's test programs wait for that). CARD: 13 and 15 are
-   the blanking and vertical sync of the VGA. The others did not change in any
-   test: 11 and 12 were true, 8, 9 and 14 false. The program takes 14 as the
-   sign that the PC has changed the VGA palette (DRV); that only works together
-   with a program on the PC and is not implemented, so the program keeps to its
-   standard palette. */
+   the blanking and vertical sync of the VGA. 11 and 12 were always true, 8 and
+   14 false. 9 is false, but was true at moments when the PC used card memory;
+   IBM's program does not look at it.
+
+   There is none for the palette of the VGA, which is followed in another way;
+   see ia_host_watch(). */
 static int
 ia_dcp_condition(void *priv, int cond)
 {
@@ -529,6 +595,7 @@ ia_host_reset(ia_host_t *ia)
     ia->frame_pos      = 0;
     ia->capture_wanted = 0;
     ia->vga_cycles     = 0;
+    ia->drawing_done   = 0;
     dcp_reset(&ia->dcp);
     update_frame_length(ia);
 }
@@ -569,11 +636,29 @@ ia_host_io_base(const ia_host_t *ia)
 
 /* ADF: POS[1] bits 3-6 select an 8 KB block at C0000h + n * 2000h. DRV
    (2F19h-2F2Ah): the 4 KB window is the upper half of the block. The lower
-   half is left to the BIOS ROM. */
+   half is left to the BIOS ROM.
+
+   IBM's later drivers (version 2.10, for DOS and Windows) use the whole block:
+   they set the first register to the lower half and the second to the upper,
+   move the page register on by two at a time and write 8 KB for each. So the
+   window then covers the ROM. What other values of the two registers do is not
+   known; here they leave the window in the upper half. */
 uint32_t
 ia_host_window_base(const ia_host_t *ia)
 {
-    return 0xc1000 + ((uint32_t) ((ia->pos[3] >> 3) & 0x0f) << 13);
+    const uint32_t block = 0xc0000 + ((uint32_t) ((ia->pos[3] >> 3) & 0x0f) << 13);
+
+    return (ia_host_window_size(ia) > IA_WINDOW_SIZE) ? block : (block + IA_WINDOW_SIZE);
+}
+
+uint32_t
+ia_host_window_size(const ia_host_t *ia)
+{
+    const uint16_t lower = 0xc0 + (((ia->pos[3] >> 3) & 0x0f) << 1);
+
+    if ((ia->regs[IA_REG_WINDOW0 / 2] == lower) && (ia->regs[IA_REG_WINDOW1 / 2] == (lower + 1)))
+        return IA_WINDOW_SIZE * 2;
+    return IA_WINDOW_SIZE;
 }
 
 void
@@ -586,6 +671,37 @@ int
 ia_host_irq(const ia_host_t *ia)
 {
     return !!(ia->regs[IA_REG_STATUS / 2] & ia->regs[IA_REG_ENABLE / 2]);
+}
+
+/* The card follows what the PC writes to the palette of the system board VGA.
+
+   The program stores the first and last port to watch, 3C8h and 3C9h, in
+   registers 05h and 06h and 2 in 07h. A write to one of them sets flag 19. If
+   flag 17 is 0, this also sets bit 2 of the PC's status register, which can
+   interrupt the PC. The driver then reads the palette and hands it to the
+   program. Clearing the status bit clears the flag.
+
+   All of this was worked out from what version 2.10 of IBM's driver writes to
+   the card: it enables this interrupt alone, and its program shows no VGA
+   picture until the palette has arrived. It has not been measured, except that
+   (CARD) the flag stays clear, whatever the PC does with the VGA, while
+   registers 05h to 07h are empty. What else flag 17 does is not known. */
+static void
+report_watch(ia_host_t *ia)
+{
+    if ((ia->dcp.flags & (DCP_FLAG_WATCH | DCP_FLAG_WATCH_OWN)) == DCP_FLAG_WATCH)
+        ia_host_raise(ia, IA_STATUS_WATCH);
+}
+
+void
+ia_host_watch(ia_host_t *ia, uint16_t port)
+{
+    if (!ia->running || (ia->dcp_io[IA_IO_WATCH] != 2))
+        return;
+    if ((port < (ia->dcp_io[IA_IO_WATCH_FIRST] & 0xffff)) || (port > (ia->dcp_io[IA_IO_WATCH_LAST] & 0xffff)))
+        return;
+    ia->dcp.flags |= DCP_FLAG_WATCH;
+    report_watch(ia);
 }
 
 /* Let the display go on. */
@@ -609,17 +725,21 @@ ia_advance_frame(ia_host_t *ia, uint32_t cycles)
 void
 ia_host_run(ia_host_t *ia, int count)
 {
+    /* The last instruction usually goes past the end: that counts next time. */
+    count -= ia->ahead;
     while (count > 0) {
         const int slice = (count > 64) ? 64 : count;
         const int ran   = ia->running ? dcp_run(&ia->dcp, slice) : 0;
         const int done  = (ran > 0) ? ran : slice;
 
         count -= done;
+        report_watch(ia);
         ia_advance_frame(ia, done);
         if (ran <= 0) /* time passes for the VGA all the same */
             ia->vga_cycles -= done;
         vga_finish_capture(ia, 0);
     }
+    ia->ahead = -count;
 }
 
 uint16_t
@@ -654,6 +774,8 @@ ia_host_io_write(ia_host_t *ia, uint16_t offset, uint16_t val)
             /* DCP: only the host can clear the processor's interrupt. DRV
                clears it by writing 1 (0533h, 2E43h). */
             ia->regs[offset / 2] &= ~val;
+            if (val & IA_STATUS_WATCH)
+                ia->dcp.flags &= ~DCP_FLAG_WATCH;
             return;
         case IA_REG_RESET:
             /* CARD: a program loaded over a halted one starts at address 0
@@ -662,9 +784,11 @@ ia_host_io_write(ia_host_t *ia, uint16_t offset, uint16_t val)
                 ia->running        = 0;
                 ia->capture_wanted = 0;
                 ia->vga_cycles     = 0;
+                ia->drawing_done   = 0;
                 dcp_reset(&ia->dcp);
                 memset(ia->ds_reg, 0, sizeof(ia->ds_reg));
                 ia->ds_reg[IA_DS_CONTROL] = 0x00c0; /* CARD */
+                ia->regs[IA_REG_STATUS / 2] = 0; /* an inference: the later drivers rely on it */
             }
             break;
         case IA_REG_CONTROL:
@@ -695,18 +819,20 @@ ia_host_io_write(ia_host_t *ia, uint16_t offset, uint16_t val)
 static uint8_t *
 ia_window_ptr(const ia_host_t *ia, uint32_t offset)
 {
-    uint32_t addr = ((uint32_t) ia->regs[IA_REG_PAGE / 2] * IA_WINDOW_SIZE) + (offset & (IA_WINDOW_SIZE - 1));
-
-    if (ia->regs[IA_REG_MODE / 2] & IA_MODE_CODE)
-        return &ia->code[addr & (IA_CODE_SIZE - 1)];
+    uint32_t addr = ((uint32_t) ia->regs[IA_REG_PAGE / 2] * IA_WINDOW_SIZE) + (offset & (ia_host_window_size(ia) - 1));
 
     /* DRV: 61h is written before 16-bit values, which then read the same on
        both sides, and 41h before picture and font bytes, which then keep
-       their order in the processor's view. */
+       their order in the processor's view. It is the same for instruction RAM:
+       the older drivers write their program with 63h, the later ones (version
+       2.10) with 03h and the bytes of each word exchanged. */
     if (!(ia->regs[IA_REG_MODE / 2] & IA_MODE_HALFWORDS))
         addr ^= 1;
     if (ia->regs[IA_REG_MODE / 2] & IA_MODE_SWAP)
         addr ^= 2;
+
+    if (ia->regs[IA_REG_MODE / 2] & IA_MODE_CODE)
+        return &ia->code[addr & (IA_CODE_SIZE - 1)];
 
     addr &= IA_LOCAL_SIZE - 1;
     if (!(ia->local_banks & (1 << (addr / IA_BANK_SIZE))))
@@ -723,8 +849,7 @@ ia_host_window_is_rom(const ia_host_t *ia)
 }
 
 /* For the PC, whose own pixels start in the low bits, the pixels of a byte can
-   be put in the opposite order. Both bits together are taken to reverse single
-   bits (unconfirmed); only software for 1-bit pictures would want that. */
+   be put in the opposite order. CARD: both bits together reverse single bits. */
 static uint8_t
 ia_window_reorder(const ia_host_t *ia, uint8_t val)
 {
@@ -746,7 +871,10 @@ ia_host_window_read(const ia_host_t *ia, uint32_t offset)
 
     if (ia_host_window_is_rom(ia)) {
         /* CARD: the value after the last bank shows the first one again. */
-        const uint32_t bank = ((ia->regs[IA_REG_MODE / 2] >> IA_MODE_BANK_SHIFT) + 1) & 3;
+        uint32_t bank = ((ia->regs[IA_REG_MODE / 2] >> IA_MODE_BANK_SHIFT) + 1) & 3;
+
+        if ((ia_host_window_size(ia) > IA_WINDOW_SIZE) && !(offset & IA_WINDOW_SIZE))
+            bank = 0; /* the lower half shows the first bank as always */
 
         return ia->rom[(bank * IA_WINDOW_SIZE) + (offset & (IA_WINDOW_SIZE - 1))];
     }

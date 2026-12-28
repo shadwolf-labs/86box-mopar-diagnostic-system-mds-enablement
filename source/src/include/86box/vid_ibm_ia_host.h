@@ -37,9 +37,9 @@
    are accessed as words. "Name" is ours unless a source is given. */
 enum {
     IA_REG_MODE    = 0x00, /* bit 1 selects instruction RAM in the window */
-    IA_REG_WINDOW0 = 0x02, /* window address, written with its segment >> 8 */
-    IA_REG_WINDOW1 = 0x04,
-    IA_REG_PAGE    = 0x06, /* 4 KB page seen through the window */
+    IA_REG_WINDOW0 = 0x02, /* first and last 4 KB of the window in the PC's */
+    IA_REG_WINDOW1 = 0x04, /* memory, as address >> 12 */
+    IA_REG_PAGE    = 0x06, /* 4 KB page seen through the (first part of the) window */
     IA_REG_STATUS  = 0x08, /* interrupt status, write 1 to clear */
     IA_REG_ENABLE  = 0x0a, /* interrupt enable */
     IA_REG_CONTROL = 0x0c, /* processor control */
@@ -60,6 +60,7 @@ enum {
 #define IA_MODE_BANK_SHIFT 7     /* with bits 0, 1 and 6 clear: the bank of the ROM */
 #define IA_MODE_NOT_ROM   0x0043
 #define IA_STATUS_DCP     0x0001 /* request from the display processor */
+#define IA_STATUS_WATCH   0x0004 /* the PC has used a port that is watched */
 #define IA_CONTROL_ATTN   0x0002 /* attention to the display processor */
 #define IA_CONTROL_HALT   0x0004
 #define IA_CONTROL_RUN    0x0008 /* reads back 1 while the processor runs */
@@ -67,20 +68,29 @@ enum {
 /* Local I/O locations of the display chips, as the processor sees them. DS
    makes the timing, SPD turns pixels into colors; both have an index register
    and a data register. The names DS and SPD are IBM's (DCP). */
+#define IA_IO_WATCH_FIRST 0x05 /* PC addresses to watch, bit 31 is set */
+#define IA_IO_WATCH_LAST  0x06
+#define IA_IO_WATCH       0x07 /* 2: watch I/O ports; other values are not known */
 #define IA_IO_SPD_DATA    0x10
 #define IA_IO_SPD_INDEX   0x11 /* reads the monitor ID */
 #define IA_IO_DS_INDEX    0x14 /* reads the display status */
 #define IA_IO_DS_DATA     0x15
-#define IA_DS_STATUS_BLANK 0x2000 /* vertical blanking */
+#define IA_DS_STATUS_HSYNC  0x0800
+#define IA_DS_STATUS_VSYNC  0x1000
+#define IA_DS_STATUS_BLANK  0x2000 /* vertical blanking */
+#define IA_DS_STATUS_HBLANK 0x4000
 
 #define IA_DS_INDEX_STEP  0x10
 
 /* DS registers. 20h and up are free for software. */
 #define IA_DS_ALL_COLUMNS 0  /* pixels of a line including blanking, less one */
 #define IA_DS_WIDTH       2  /* last pixel shown */
-#define IA_DS_3           3  /* 0-3 are horizontal timing, 4-7 vertical */
+#define IA_DS_HSYNC       1  /* last pixel before the sync pulse */
+#define IA_DS_HSYNC_END   3  /* low 8 bits: last pixel of the sync pulse */
 #define IA_DS_ALL_LINES   4  /* lines including blanking, less one */
+#define IA_DS_VSYNC       5  /* last line before the sync pulse */
 #define IA_DS_HEIGHT      6  /* last line shown, of one field if interlaced */
+#define IA_DS_VSYNC_END   7  /* low 5 bits: last line of the sync pulse */
 #define IA_DS_START_HIGH  8  /* byte address of the picture */
 #define IA_DS_START_LOW   9
 #define IA_DS_PITCH       10 /* pixels from one line to the next, less one */
@@ -122,11 +132,13 @@ typedef struct ia_host_t {
     uint8_t  local_banks; /* bit n: 1 MB bank n of local memory is fitted */
     uint8_t  monitor_id;  /* the four ID pins of the display connector */
     uint8_t  running;     /* the display processor is out of reset */
+    int      ahead;       /* cycles it has run more than it was asked to */
 
     dcp_t    dcp;
     uint32_t dcp_io[DCP_IO_SIZE];     /* pixel, CRT controller and SPD registers */
     uint32_t run_first;               /* where in pixel_run the fetched pixels start */
     uint32_t run_size;                /* size of the copy buffer in pixels */
+    uint32_t drawing_done;            /* dcp.clock when the drawing unit is free again */
 
     /* VGA pass-through; see ia_host_capture_line(). Times are in processor
        cycles since the start of a VGA frame. */
@@ -176,12 +188,16 @@ extern void    ia_host_pos_write(ia_host_t *ia, uint16_t port, uint8_t val);
 extern int      ia_host_enabled(const ia_host_t *ia);
 extern uint16_t ia_host_io_base(const ia_host_t *ia);
 extern uint32_t ia_host_window_base(const ia_host_t *ia);
+extern uint32_t ia_host_window_size(const ia_host_t *ia);
 
 /* The card's own registers, IA_REG_*. */
 extern uint16_t ia_host_io_read(ia_host_t *ia, uint16_t offset);
 extern void     ia_host_io_write(ia_host_t *ia, uint16_t offset, uint16_t val);
 
-/* The 4 KB window; offset is 0 to FFFh. Which part of card memory it shows is
+/* The PC has written to an I/O port of another card. */
+extern void ia_host_watch(ia_host_t *ia, uint16_t port);
+
+/* The window; offset is 0 to FFFh, or 1FFFh if it is 8 KB. Which part of card memory it shows is
    set by IA_REG_MODE and IA_REG_PAGE. */
 extern int     ia_host_window_is_rom(const ia_host_t *ia);
 extern uint8_t ia_host_window_read(const ia_host_t *ia, uint32_t offset);

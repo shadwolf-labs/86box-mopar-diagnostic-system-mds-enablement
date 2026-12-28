@@ -258,6 +258,7 @@ typedef struct gpib_mca_t {
     uint8_t imr1;
     uint8_t imr2;
     uint8_t spmr;
+    uint8_t polled;       /* its status byte is being read by a serial poll */
     uint8_t admr;
     uint8_t adsr;   /* only LPAS, TPAS, LA, TA, SPMS and MJMN */
     uint8_t adr[2]; /* own GPIB addresses */
@@ -477,7 +478,7 @@ gpib_lines(const gpib_mca_t *dev)
         ret |= LINE_NDAC | (gpib_holds(dev) ? LINE_NRFD : 0);
     if (dev->out_full && dev->out_end && !dev->atn)
         ret |= LINE_EOI;
-    if (dev->spmr & SPMR_RSV)
+    if ((dev->spmr & SPMR_RSV) && !dev->polled)
         ret |= LINE_SRQ;
     if (dev->system)
         ret |= (dev->ifc ? LINE_IFC : 0) | (dev->ren ? LINE_REN : 0);
@@ -518,6 +519,19 @@ gpib_set_adsr(gpib_mca_t *dev, uint8_t adsr)
     dev->adsr = adsr;
 }
 
+/* CARD: in a serial poll the talker sends its status, the serial poll mode
+   register, instead of data, once. Software has nothing to write for that. */
+static void
+gpib_send_status(gpib_mca_t *dev)
+{
+    if (!(dev->adsr & ADSR_LA) || gpib_holds(dev))
+        return;
+    dev->in      = dev->spmr;
+    dev->in_full = 1;
+    dev->polled  = 1;
+    dev->isr1 |= ISR1_DI;
+}
+
 static void
 gpib_set_atn(gpib_mca_t *dev, int on)
 {
@@ -529,11 +543,17 @@ gpib_set_atn(gpib_mca_t *dev, int on)
         dev->atn_event = 1;
         dev->tcs       = 0;
         dev->isr1 &= ~ISR1_DO;
-        dev->cptr = 0; /* the lines are driven, with nothing on them yet */
+        if (dev->polled) /* the request for service has been answered */
+            dev->spmr &= ~SPMR_RSV;
+        else
+            dev->cptr = 0; /* the lines are driven, with nothing on them yet */
+        dev->polled = 0;
         dev->isr2 |= ISR2_CO;
     } else {
         dev->isr2 &= ~ISR2_CO;
-        if ((dev->adsr & ADSR_TA) && !dev->out_full)
+        if ((dev->adsr & ADSR_TA) && (dev->adsr & ADSR_SPMS))
+            gpib_send_status(dev);
+        else if ((dev->adsr & ADSR_TA) && !dev->out_full)
             dev->isr1 |= ISR1_DO;
     }
 }
@@ -555,10 +575,8 @@ gpib_set_locked(gpib_mca_t *dev, int on)
 }
 
 /* A command from the controller, which here is this card itself: it obeys its
-   own commands like any other device. "Trigger", "device clear" and "serial
-   poll" to itself were not measured and are from the standard; there is no use
-   for them. Commands that the chip does not know have no effect; it does not
-   pass its own ones to software. */
+   own commands like any other device. Commands that the chip does not know have
+   no effect; it does not pass its own ones to software. */
 static void
 gpib_command(gpib_mca_t *dev, uint8_t cmd)
 {
@@ -586,7 +604,9 @@ gpib_command(gpib_mca_t *dev, uint8_t cmd)
                     if (adsr & ADSR_LA)
                         dev->isr1 |= ISR1_DET;
                     break;
-                case 0x09: /* take control: another device becomes the controller */
+                case 0x09: /* take control: the talker becomes the controller */
+                    if (adsr & ADSR_TA) /* CARD: which it already is */
+                        break;
                     dev->cic = dev->atn = 0;
                     dev->isr2 |= ISR2_ADSC;
                     break;
@@ -731,6 +751,7 @@ gpib_chip_reset(gpib_mca_t *dev)
     dev->remote = dev->locked = dev->tcs = 0;
     dev->atn_event = dev->out_full = dev->send_end = 0;
     dev->in_full = dev->held = dev->held_at_once = dev->ended = dev->wait = 0;
+    dev->polled = 0;
 }
 
 /* "ton" and "lon" work as soon as the chip is out of the reset state. */
@@ -802,7 +823,7 @@ gpib_aux(gpib_mca_t *dev, uint8_t val)
             break;
         case AUX_SIFC:
             dev->ifc = 1;
-            gpib_set_adsr(dev, dev->adsr & ~(ADSR_LPAS | ADSR_TPAS | ADSR_SPMS));
+            gpib_set_adsr(dev, dev->adsr & ~(ADSR_LPAS | ADSR_TPAS | ADSR_SPMS | ADSR_LA | ADSR_TA));
             if (!dev->cic)
                 dev->isr2 |= ISR2_ADSC;
             dev->cic = 1;

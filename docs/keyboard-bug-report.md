@@ -2,6 +2,13 @@
 
 *Written with Claude (Anthropic).*
 
+**Fixed on 27 December 2026**, as
+[issue 10543](https://github.com/86Box/86Box/issues/10543) in commit
+[be2d85a](https://github.com/86Box/86Box/commit/be2d85a25ca11793f4fab00f7b381cfb90e69c51),
+in the first of the two ways suggested below. Checked the same day with a build
+from after the fix: the next message now comes about 4 seconds after the memory
+count, instead of 25.
+
 **Where it comes from:** this bug was found through this project. After the
 Image Adapter/A, the Dual Async Adapter/A and the MC-GPIB were working and the
 Mopar Diagnostic System ran in 86Box, it still started much slower than the real

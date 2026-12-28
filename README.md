@@ -63,9 +63,18 @@ IBM never published how it is programmed. As far as I know this is the first
 emulation of it, and the [hardware notes](docs/hardware-notes.md) may be the
 first description.
 
-**Only the DOS driver has been tried**, with the MDS. The Windows, OS/2 and AIX
-drivers are untested. If you have software for this card, please try it and open
-an issue here with what happens.
+**What works so far:**
+
+| Software | |
+|---|---|
+| The MDS, with the DOS driver it came with (AI 1.03) | Works |
+| IBM's later DOS driver, version 2.10 | Starts, and shows the DOS screen through the card |
+| Windows 3.1 on the VGA picture, passed through the card | Works |
+| Windows 3.1 with IBM's display driver 2.10 | **Not yet.** It stops while loading |
+| OS/2, AIX and AutoCAD drivers | Not tried |
+
+If you have software for this card, please try it and open an issue here with
+what happens.
 
 ## How true to the real cards is it?
 
@@ -78,18 +87,26 @@ answers compared:
 | Image Adapter/A: 8-bit drawing commands | 241 of 241 |
 | Image Adapter/A: mixes and other pixel sizes | 236 of 244 |
 | Image Adapter/A: single processor instructions | 1,920 of 1,952 |
-| MC-GPIB: all answers | 3,229 of 3,248 |
+| Image Adapter/A: memory window, all settings | 135 of 135 |
+| Image Adapter/A: speed of 99 small programs | 97 within 2% |
+| MC-GPIB: earlier tests, all answers | 3,229 of 3,248 |
+| MC-GPIB: the cart test of 27 December 2026 | 303 of 303 |
 
 The differences are explained in [hardware-notes.md](docs/hardware-notes.md) and
 [how-it-works.md](docs/how-it-works.md). The test programs, with source, are in
-[`hardware-test/`](hardware-test), with the results of the GPIB card.
+[`hardware-test/`](hardware-test), with the results of the GPIB card and of the
+last two tests.
 
 **Not emulated:** the printer and scanner daughtercard of the Image Adapter/A,
-its versions with 2 MB of video memory, and VGA palette changes while IBM's
-program is running. **Not tested:** anything connected to the serial ports, and
+and its versions with 2 MB of video memory. **Not tested:** anything connected to the serial ports, and
 the parts of the MDS that talk to a vehicle.
 
-## A bug in 86Box found on the way
+## A bug in 86Box found on the way (fixed)
+
+**Fixed in 86Box on 27 December 2026**, a few hours after it was reported
+([issue 10543](https://github.com/86Box/86Box/issues/10543),
+[commit be2d85a](https://github.com/86Box/86Box/commit/be2d85a25ca11793f4fab00f7b381cfb90e69c51)).
+Thank you, OBattler! Versions from before that day still have it.
 
 With the cards working, the MDS still took far longer to start than the real
 cart. The cause was not in the cards: 86Box loses the "I'm fine" message of the
@@ -98,7 +115,7 @@ Model 80 that is about 21 seconds at every start.
 
 It was found through this project, by comparing with the real machine. See the
 [bug report](docs/keyboard-bug-report.md) and a
-[possible fix](patches/keyboard-possible-fix.patch). It affects 86Box without
+[fix for older versions](patches/keyboard-possible-fix.patch). It affected 86Box without
 any of these cards.
 
 ## Using it
@@ -128,7 +145,7 @@ the cards then have to be set up once with IBM's reference diskette.
 
 | | |
 |---|---|
-| [`patches/`](patches) | The three cards, and the possible keyboard fix |
+| [`patches/`](patches) | The three cards, and the keyboard fix for older versions |
 | [`source/`](source) | The new files of the three patches, for reading. Start with [`vid_ibm_ia.c`](source/src/video/vid_ibm_ia.c) |
 | [`docs/how-it-works.md`](docs/how-it-works.md) | Handover notes: how the cards fit into 86Box, how to check them, what to do before proposing them |
 | [`docs/hardware-notes.md`](docs/hardware-notes.md) | What is known about the Image Adapter/A |

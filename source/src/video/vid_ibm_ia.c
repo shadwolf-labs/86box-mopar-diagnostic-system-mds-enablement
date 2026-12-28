@@ -348,6 +348,20 @@ ibm_ia_poll(void *priv)
     }
 }
 
+/* The ROM is below the window, or hidden by it. */
+static void
+ibm_ia_map_memory(ibm_ia_t *dev)
+{
+    const uint32_t base = ia_host_window_base(&dev->host);
+    const uint32_t size = ia_host_window_size(&dev->host);
+
+    if (size == IA_WINDOW_SIZE)
+        mem_mapping_set_addr(&dev->rom, base - IA_WINDOW_SIZE, IA_WINDOW_SIZE);
+    else
+        mem_mapping_disable(&dev->rom);
+    mem_mapping_set_addr(&dev->window, base, size);
+}
+
 /* The card's registers are 16 bits wide. The ROM also accesses the lower halves
    of some as bytes; what the upper halves would do then is not known. */
 static uint16_t
@@ -366,6 +380,18 @@ ibm_ia_outw(uint16_t port, uint16_t val, void *priv)
 
     mca_feedback_set(); /* "card selected feedback" */
     ia_host_io_write(&dev->host, port - dev->io_base, val);
+    if ((ia_host_window_size(&dev->host) != dev->window.size) && !ia_host_rom_disabled(&dev->host))
+        ibm_ia_map_memory(dev);
+    ibm_ia_update_irq(dev);
+}
+
+/* The PC writes to the palette of the VGA. The VGA itself has its own handler. */
+static void
+ibm_ia_vga_palette_outb(uint16_t port, UNUSED(uint8_t val), void *priv)
+{
+    ibm_ia_t *dev = (ibm_ia_t *) priv;
+
+    ia_host_watch(&dev->host, port);
     ibm_ia_update_irq(dev);
 }
 
@@ -403,7 +429,7 @@ ibm_ia_window_readb(uint32_t addr, void *priv)
     mca_feedback_set();
     if (ia_host_window_is_rom(&dev->host))
         cycles -= ISA_CYCLES(IA_ROM_WAIT);
-    return ia_host_window_read(&dev->host, addr & (IA_WINDOW_SIZE - 1));
+    return ia_host_window_read(&dev->host, addr & ((IA_WINDOW_SIZE * 2) - 1));
 }
 
 static void
@@ -412,7 +438,7 @@ ibm_ia_window_writeb(uint32_t addr, uint8_t val, void *priv)
     ibm_ia_t *dev = (ibm_ia_t *) priv;
 
     mca_feedback_set();
-    ia_host_window_write(&dev->host, addr & (IA_WINDOW_SIZE - 1), val);
+    ia_host_window_write(&dev->host, addr & ((IA_WINDOW_SIZE * 2) - 1), val);
 }
 
 static void
@@ -420,7 +446,7 @@ ibm_ia_window_writew(uint32_t addr, uint16_t val, void *priv)
 {
     ibm_ia_t *dev = (ibm_ia_t *) priv;
 
-    ia_host_window_writew(&dev->host, addr & (IA_WINDOW_SIZE - 1), val);
+    ia_host_window_writew(&dev->host, addr & ((IA_WINDOW_SIZE * 2) - 1), val);
 }
 
 /* The PC's setup program stores the card's settings in the POS (Programmable
@@ -441,8 +467,7 @@ ibm_ia_remap(ibm_ia_t *dev)
     io_sethandler(dev->io_base, IA_IO_SIZE, ibm_ia_inb, ibm_ia_inw, NULL, ibm_ia_outb, ibm_ia_outw, NULL, dev);
     if (ia_host_rom_disabled(&dev->host))
         return;
-    mem_mapping_set_addr(&dev->rom, ia_host_window_base(&dev->host) - IA_WINDOW_SIZE, IA_WINDOW_SIZE);
-    mem_mapping_set_addr(&dev->window, ia_host_window_base(&dev->host), IA_WINDOW_SIZE);
+    ibm_ia_map_memory(dev);
 }
 
 /* The POS registers themselves. Ports 100h and 101h are the card's ID. */
@@ -532,6 +557,8 @@ ibm_ia_init(const device_t *info)
         mca_add(ibm_ia_mca_read, ibm_ia_mca_write, ibm_ia_mca_feedb, ibm_ia_mca_reset, dev);
     else
         mca_add_to_slot(ibm_ia_mca_read, ibm_ia_mca_write, ibm_ia_mca_feedb, ibm_ia_mca_reset, dev, slot - 1);
+
+    io_sethandler(0x03c8, 2, NULL, NULL, NULL, ibm_ia_vga_palette_outb, NULL, NULL, dev);
 
     timer_add(&dev->timer, ibm_ia_poll, dev, 0);
     timer_set_delay_u64(&dev->timer, IA_SLICE_US * TIMER_USEC);

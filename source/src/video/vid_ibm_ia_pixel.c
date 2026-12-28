@@ -302,22 +302,24 @@ fetch_run(ia_host_t *ia, uint32_t count)
     ia->dcp_io[IA_PIX_SRC] = end;
 }
 
-/* Processor cycles that pixels take. CARD: 32 bits of pixels per cycle if they
-   replace what is there, and about 2.6 times as long if the old pixels are
-   needed for a mix or a compare; about 2 more for each command. */
-static int
+/* How long the drawing unit is busy, in processor cycles. It moves 32 bits of
+   pixels per cycle, and a command takes 3 more. If the old pixels are needed,
+   because a pixel covers only a part of its byte, or for a mix or a compare, it
+   has to read them first. CARD: 99 timed programs, most of them drawing
+   runs of 1 to 256 pixels, take as long as on the card, within 2.5%. */
+static uint32_t
 drawing_time(const ia_host_t *ia, uint32_t count)
 {
-    const uint32_t per_cycle = 32u >> PIXELS_LOG2(ia->dcp_io[IA_PIX_DST_MODE]);
-    uint32_t       cycles    = (count + per_cycle - 1) / per_cycle;
+    const uint32_t bits  = count << PIXELS_LOG2(ia->dcp_io[IA_PIX_DST_MODE]);
+    const uint32_t words = ((bits / 8) + 1) / 4;
 
     if ((ia->dcp_io[IA_PIX_FG_MIX] != IA_MIX_REPLACE) || (ia->dcp_io[IA_PIX_COMPARE_FN] != 0))
-        cycles = cycles * 13 / 5;
-    return 2 + (int) cycles;
+        return 5 + (words ? ((words * 5 - 1) / 2) : 0);
+    return ((bits < 8) ? 5 : 3) + words;
 }
 
-/* A write to local I/O location reg, 60h or above. Returns the cycles it
-   takes. */
+/* A write to local I/O location reg, 60h or above. Returns the cycles until the
+   drawing unit is free again. */
 int
 ia_pixel_command(ia_host_t *ia, uint8_t reg, uint32_t val)
 {
@@ -403,7 +405,7 @@ ia_pixel_command(ia_host_t *ia, uint8_t reg, uint32_t val)
         case 0x7d: /* fetch val + 1 source pixels */
             count = (val & 0xffff) + 1;
             fetch_run(ia, count);
-            break;
+            return 4 + ((((count << PIXELS_LOG2(ia->dcp_io[IA_PIX_SRC_MODE])) / 8) + 1) / 4); /* CARD */
         default: /* CARD: 70-73, 7A, 7B, 7E and 7F make the card hang. They are
                     ignored here; no software is known to use them */
             break;
@@ -417,7 +419,7 @@ ia_pixel_read(ia_host_t *ia, uint8_t reg)
 {
     const uint32_t val = get_source(ia);
 
-    ia->dcp.clock += 3; /* CARD: 5 cycles in all */
+    ia->dcp.clock += 2; /* CARD: 5 cycles in all */
     step_after(ia, IA_PIX_SRC, reg & 3);
     return val;
 }

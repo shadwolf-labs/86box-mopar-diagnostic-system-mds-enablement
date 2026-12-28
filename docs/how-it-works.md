@@ -100,8 +100,8 @@ POS register was checked on the real card.
 - A dump of the card's BIOS ROM must be provided. It has been read completely
   from the real card (16 KB, `ibm_ia.bin`) but is not in this repository.
 - The work must be functionally complete.
-- One line in the source is still marked "unconfirmed" (a window mode no known
-  software uses).
+- Some things known only from IBM's later drivers are not measured; the source
+  calls each of them an inference.
 
 ## IBM material
 

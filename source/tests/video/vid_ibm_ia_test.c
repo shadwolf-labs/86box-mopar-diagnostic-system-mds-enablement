@@ -61,6 +61,10 @@ test_window(ia_host_t *ia)
     ia_host_window_write(ia, 0x013, 0x77); /* fills the whole word */
     CHECK(ia->code[0x2012] == 0x77);
     CHECK(ia->code[0x2013] == 0x77);
+    ia_host_io_write(ia, IA_REG_MODE, 0x43); /* the bytes of a word exchanged */
+    ia_host_window_writew(ia, 0x014, 0x12a5);
+    CHECK(ia->code[0x2014] == 0x12);
+    CHECK(ia->code[0x2015] == 0xa5);
     CHECK(ia->local[0x2010] == 0x00);
 
     ia_host_io_write(ia, IA_REG_MODE, 0x61);
@@ -122,6 +126,57 @@ test_rom(ia_host_t *ia)
     }
     ia_host_io_write(ia, IA_REG_MODE, 0x40);
     CHECK(ia_host_window_read(ia, 0x123) == 0xff);
+}
+
+/* The window can take the place of the ROM as well, and is 8 KB then. */
+static void
+test_wide_window(ia_host_t *ia)
+{
+    ia_host_pos_write(ia, 0x103, 0x58); /* D6000h */
+    CHECK(ia_host_window_base(ia) == 0xd7000);
+    CHECK(ia_host_window_size(ia) == 0x1000);
+    ia_host_io_write(ia, IA_REG_WINDOW0, 0xd7);
+    ia_host_io_write(ia, IA_REG_WINDOW1, 0xd7);
+    CHECK(ia_host_window_base(ia) == 0xd7000);
+    CHECK(ia_host_window_size(ia) == 0x1000);
+    ia_host_io_write(ia, IA_REG_WINDOW0, 0xd6);
+    CHECK(ia_host_window_base(ia) == 0xd6000);
+    CHECK(ia_host_window_size(ia) == 0x2000);
+
+    ia_host_io_write(ia, IA_REG_MODE, 0x61);
+    ia_host_io_write(ia, IA_REG_PAGE, 0x20);
+    ia_host_window_writew(ia, 0x0010, 0x1234);
+    ia_host_window_writew(ia, 0x1010, 0x5678);
+    ia_host_io_write(ia, IA_REG_WINDOW0, 0xd7);
+    CHECK(ia_host_window_read(ia, 0x1010) == 0x34); /* 4 KB again */
+    ia_host_io_write(ia, IA_REG_PAGE, 0x21);
+    CHECK(ia_host_window_read(ia, 0x1010) == 0x78);
+}
+
+/* A write to a watched port asks the PC for the palette, if flag 17 is clear. */
+static void
+test_watch(ia_host_t *ia)
+{
+    ia->running = 1;
+    ia_host_io_write(ia, IA_REG_STATUS, 0xffff);
+    ia->dcp.flags                 = 0;
+    ia->dcp_io[IA_IO_WATCH_FIRST] = 0x800003c8;
+    ia->dcp_io[IA_IO_WATCH_LAST]  = 0x800003c9;
+    ia_host_watch(ia, 0x3c9);
+    CHECK(ia->dcp.flags == 0); /* not switched on */
+    ia->dcp_io[IA_IO_WATCH] = 2;
+    ia_host_watch(ia, 0x3c7);
+    CHECK(ia->dcp.flags == 0);
+    ia_host_watch(ia, 0x3c9);
+    CHECK(ia->dcp.flags == DCP_FLAG_WATCH);
+    CHECK(ia_host_io_read(ia, IA_REG_STATUS) == IA_STATUS_WATCH);
+    ia_host_io_write(ia, IA_REG_STATUS, IA_STATUS_WATCH);
+    CHECK(ia->dcp.flags == 0);
+    ia->dcp.flags = DCP_FLAG_WATCH_OWN;
+    ia_host_watch(ia, 0x3c8);
+    CHECK(ia_host_io_read(ia, IA_REG_STATUS) == 0);
+    ia->dcp_io[IA_IO_WATCH] = 0;
+    ia->running             = 0;
 }
 
 /* The display registers, reached from the PC side. */
@@ -302,6 +357,8 @@ main(void)
     test_window(&ia);
     test_registers(&ia);
     test_rom(&ia);
+    test_wide_window(&ia);
+    test_watch(&ia);
     test_index_step(&ia);
     test_display(&ia);
     test_drawing(&ia);

@@ -37,8 +37,15 @@ ardent-tool.com/video/Image.html (photos and part list).
 | Frame rates | 8 modes, within 0.1% |
 | Instruction and memory timing | within 3%; long drawing commands within 10%, the shortest 35% slow |
 
+| Memory window, every setting of mode bits 2 to 6 | 135 of 135 |
+| Speed of 99 small programs | 97 within 2%, the other two 2% and a little more |
+| Monitor comparison (palette chip register 6) | 27 of 27 colors |
+
 The differences:
 
+- Pictures full of different colors give other checksums than the card, by a
+  rule that was not found. Only the ROM's self-test uses the checksum, and it
+  passes.
 - 2 checksums (`sig.1024x768`, `sig.1600x1200`) are of memory the test had not
   filled, so the two pictures differ.
 - 8 drawing commands (70-73, 7A, 7B, 7E, 7F) make the real card hang. The
@@ -51,11 +58,38 @@ IBM's program uses none of these.
 
 ## Not emulated
 
-- Passing changes of the VGA palette on to the card. IBM's program does this
-  with the help of an interrupt handler on the PC. Once the card's program runs,
-  VGA pictures are shown in the standard colors.
 - The daughtercard for printers and scanners, the extended memory window of
   the ADF, and cards with 2 MB of VRAM.
+
+## What IBM's later drivers taught (version 2.10)
+
+These drivers use parts of the card that the MDS never touches. The following
+was worked out from the accesses they make to the card, and **has not been
+measured on a real card**, except where it says so:
+
+- The memory window can be 8 KB instead of 4 KB: registers 02h and 04h hold its
+  first and last 4 KB page. It then covers the ROM.
+- Without mode bit 5 the bytes of each word are exchanged in instruction RAM
+  too, as was measured for card memory.
+- The display status has more bits than vertical blanking (13). Horizontal
+  blanking (14) and sync (11) were measured. Vertical sync (12) is an inference.
+- Instruction A4 jumps to the address in a register, as A6 calls it.
+- The card can watch ports of the PC. The program has it watch the VGA palette
+  (3C8h and 3C9h); a write sets flag 19 and bit 2 of the status register, and
+  the driver then passes the new colors on.
+- A reset clears the status register.
+
+With these, the driver starts and shows the DOS screen. Its Windows display
+driver then loads a second program into the card at address 0, over the one that
+is running, and everything stops. The program that is running gave that address,
+so something that it relies on is still emulated wrongly. That is as far as this
+has got.
+
+IBM's license for these drivers forbids disassembling them, so please look only
+at what they do to the card. For the record, what was looked at here beyond
+that: the instruction words the emulator did not know, a count of the kinds of
+instruction used, and the emulated processor's registers at the points where it
+stopped. The program was not disassembled.
 
 ## What the Mopar Diagnostic System needs
 

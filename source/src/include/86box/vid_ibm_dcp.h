@@ -39,7 +39,8 @@ enum {
 };
 
 #define DCP_FLAG_IE        (1u << 16) /* interrupts enabled */
-#define DCP_FLAG_17        (1u << 17) /* CARD: reads 1; purpose unknown */
+#define DCP_FLAG_WATCH_OWN (1u << 17) /* flag 19 is not reported to the PC; CARD: reads 1 after a reset */
+#define DCP_FLAG_WATCH     (1u << 19) /* a watched port was used; see ia_host_watch() */
 #define DCP_FLAG_ATTN      (1u << 21) /* attention from the host */
 #define DCP_FLAG_ATTN_MASK (1u << 22) /* attention enabled */
 

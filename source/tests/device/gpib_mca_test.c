@@ -332,6 +332,35 @@ test_commands(void)
 }
 
 /* DMA in both directions, to the buffers only. */
+/* The card polls itself: it answers with its serial poll mode register, and its
+   request for service ends. */
+static void
+test_serial_poll(void)
+{
+    start_controller();
+    STATE(0x80, 0x00, 0x09, 0x00, 0x00, 0xcb, 0x59, 0x9a);
+    out(REG_SPSR, 0x45);
+    STATE(0x80, 0x00, 0x40, 0x45, 0x00, 0xcb, 0x59, 0x9a);
+    out(REG_DIR, 0x18);
+    STATE(0xa0, 0x00, 0x08, 0x45, 0x18, 0xcb, 0x59, 0x9a);
+    out(REG_DIR, 0x40);
+    STATE(0xaa, 0x00, 0x09, 0x45, 0x40, 0xcb, 0x59, 0x9a);
+    out(REG_CPTR, AUX_LTN);
+    out(REG_CPTR, AUX_GTS);
+    STATE(0xee, 0x01, 0x01, 0x45, 0x40, 0xcb, 0x19, 0x9a);
+    CHECK(in(REG_DIR) == 0x45);
+    STATE(0xee, 0x00, 0x00, 0x45, 0x40, 0xcb, 0x19, 0x9a);
+    out(REG_CPTR, AUX_TCA);
+    STATE(0xae, 0x00, 0x08, 0x05, 0x40, 0xcb, 0x59, 0x9a);
+
+    /* "Take control" while it is the talker itself changes nothing. */
+    out(REG_DIR, 0x19);
+    run();
+    out(REG_DIR, 0x09);
+    run();
+    CHECK(in(REG_ADSR) & ADSR_CIC);
+}
+
 static void
 test_dma(void)
 {
@@ -390,6 +419,7 @@ main(void)
     test_end();
     test_control();
     test_commands();
+    test_serial_poll();
     test_dma();
 
     /* An enabled status bit interrupts, on the chosen line. */
