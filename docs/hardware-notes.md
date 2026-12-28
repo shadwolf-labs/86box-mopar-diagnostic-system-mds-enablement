@@ -85,11 +85,25 @@ is running, and everything stops. The program that is running gave that address,
 so something that it relies on is still emulated wrongly. That is as far as this
 has got.
 
+The drivers for OS/2 1.3 (version 2.01) and AIX (version 1.2.1) were tried
+too:
+
+- **AIX stops at the same step as Windows.** The first program it adds, for the
+  VGA picture, is given address 4400h. The second, "XWindowsLink", is given
+  address 0, and card memory that overlaps the first one's. So the program that
+  is running loses track of the memory it has handed out.
+- **OS/2 stops earlier, at the palette interrupt.** Here the interrupt comes as
+  soon as the program sets flag 19 itself, while the driver is still waiting for
+  an answer. In experiments where only a real write to the palette raises it,
+  OS/2 gets further. AIX and the DOS driver do start with the interrupt as it is
+  now. Which is right has to be measured on a real card, so the emulation was
+  not changed.
+
 IBM's license for these drivers forbids disassembling them, so please look only
 at what they do to the card. For the record, what was looked at here beyond
 that: the instruction words the emulator did not know, a count of the kinds of
-instruction used, and the emulated processor's registers at the points where it
-stopped. The program was not disassembled.
+instruction used, the emulated processor's registers at the points where it
+stopped, and when it changed its flags 16-20. The program was not disassembled.
 
 ## What the Mopar Diagnostic System needs
 

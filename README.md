@@ -71,7 +71,10 @@ first description.
 | IBM's later DOS driver, version 2.10 | Starts, and shows the DOS screen through the card |
 | Windows 3.1 on the VGA picture, passed through the card | Works |
 | Windows 3.1 with IBM's display driver 2.10 | **Not yet.** It stops while loading |
-| OS/2, AIX and AutoCAD drivers | Not tried |
+| OS/2 1.3 and AIX PS/2 1.3 on the VGA picture, passed through the card | Works |
+| OS/2 1.3 with IBM's display driver 2.01 | **Not yet.** It finds the card, then stops while starting |
+| AIX PS/2 1.3 with IBM's display driver 1.2.1 | **Not yet.** It finds the card, then stops while starting |
+| OS/2 2.x and AutoCAD drivers | Not tried |
 
 If you have software for this card, please try it and open an issue here with
 what happens.
