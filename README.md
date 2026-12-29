@@ -6,7 +6,7 @@ IBM PS/2 that it does not have yet:**
 | Card | What it is | State |
 |---|---|---|
 | **IBM PS/2 Image Adapter/A** | High-resolution display card with its own processor, up to 1600x1200 | Works, compared with a real card |
-| **IBM Dual Async Adapter/A** | Two serial ports, at any of the addresses SERIAL 1 to 8 | Works; its ports passed IBM's diagnostic diskette |
+| **IBM Dual Async Adapter/A** | Two serial ports, at any of the addresses SERIAL 1 to 8 | Works, compared with a real card; its ports passed IBM's diagnostic diskette |
 | **National Instruments MC-GPIB** | IEEE 488 instrument bus, used by test equipment | Works, compared with a real card; there is nothing in 86Box to plug into it |
 
 They are three separate patches. Each adds new files and only lists itself in
@@ -115,11 +115,20 @@ answers compared:
 | **MC-GPIB** | |
 | - earlier tests, all answers | 3,229 of 3,248 |
 | - the cart test of 27 December 2026 | 303 of 303 |
+| **Dual Async Adapter/A** | |
+| - the cart test of 27 December 2026 | 798 of 839 |
 
-Of the 15 cases left, six are ones where the real card itself seems to give a
-different answer from one try to the next, and two look like bad readings. Another 115 random series are not in the total, because they start a
-multiplication or division while another is running. The real card then leaves
-scrambled values, and the emulated one matches 45 of them.
+Of the 15 cases left in the newest display card test, six are ones where the real
+card itself seems to give a different answer from one try to the next, and two look
+like bad readings. Another 115 random series are not in the total, because they
+start a multiplication or division while another is running. The real card then
+leaves scrambled values, and the emulated one matches 45 of them.
+
+Of the serial card's 41 differences, 16 are small differences in timing and 3 only
+name the slot the card is in. The rest come from 86Box's own serial port, which the
+card uses unchanged: an interrupt that is lost when it is switched on in an unusual
+order, short characters in loopback, and some status values after a break or a
+reset. See [how-it-works.md](docs/how-it-works.md#the-serial-card).
 
 These numbers cover what was tested, and the newest test was aimed at the weak
 spots. They do not mean that 99.6% of everything the card can do is right.

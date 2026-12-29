@@ -60,8 +60,10 @@ same two test diskettes on it and in the emulator (`hardware-test/sixth-test` an
 - 17 are one DMA test that read the PC's ROM, which gives FFh on the real PC and
   the ROM's contents in 86Box. The card's status and byte count are the same.
 
-Not measured: "trigger", "device clear" and "serial poll" sent by the card to
-itself, and an interrupt or DMA under IBM's or National Instruments' own software.
+A later test (`cart-test`) added the commands the card can send to itself, among them
+"trigger", "device clear" and "serial poll": 303 of 303 answers are the same.
+
+Not measured: an interrupt or DMA under IBM's or National Instruments' own software.
 Everything that needs a second device on the bus is not emulated, as 86Box has none.
 
 Without the card MDS works, but the menus react up to 1.6 seconds late, because two
@@ -76,6 +78,24 @@ advanced diagnostics of IBM's Model 70/80 reference diskette 1.12, without a wra
 plug. The configuration program of the same diskette showed it with the right
 settings and no conflicts. The effect of its
 POS register was checked on the real card.
+
+The cart test of 27 December 2026 (`hardware-test/cart-test`, parts 2 and 3) compared
+both ports with the real card: 798 of 839 answers are the same. The other 41:
+
+- 16 are the times at which the status register changes while a character is sent,
+  mostly by less than 0.1 ms, and at the slowest speed tried by up to 0.26 ms.
+- 3 name the slot the card was found in.
+- 6: an interrupt that is already pending does not reach the interrupt line when
+  OUT2 is switched on after it. On the real card it does, at all six addresses tried.
+- 8: in loopback a character of 5 bits comes back with 8. On the real card, the
+  built-in port and the modem it comes back with 5.
+- 2: a break in loopback also reports a parity error, with parity switched off. The
+  real card does not.
+- 6 are what the receiver or status register holds before anything was received, or
+  after a break.
+
+Apart from the slot, all of this is in 86Box's own `serial_ns8250.c`, which this card
+uses as it is.
 
 ## How to check it
 
