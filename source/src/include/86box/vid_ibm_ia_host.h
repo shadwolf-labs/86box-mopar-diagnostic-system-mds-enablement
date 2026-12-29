@@ -57,10 +57,10 @@ enum {
 #define IA_MODE_REVERSE2  0x0008 /* reverse the pixels in a byte, 2 bits each */
 #define IA_MODE_SWAP      0x0010 /* exchange the halfwords of a longword */
 #define IA_MODE_HALFWORDS 0x0020 /* 16-bit values read the same on both sides */
-#define IA_MODE_BANK_SHIFT 7     /* with bits 0, 1 and 6 clear: the bank of the ROM */
-#define IA_MODE_NOT_ROM   0x0043
+#define IA_MODE_BANK_SHIFT 7     /* the bank of the ROM, where no memory shows */
+#define IA_MODE_NO_ROM    0x0040 /* the ROM's upper banks do not show */
 #define IA_STATUS_DCP     0x0001 /* request from the display processor */
-#define IA_STATUS_WATCH   0x0004 /* the PC has used a port that is watched */
+#define IA_STATUS_WATCH   0x0004 /* DRV: a watched port of the PC was used */
 #define IA_CONTROL_ATTN   0x0002 /* attention to the display processor */
 #define IA_CONTROL_HALT   0x0004
 #define IA_CONTROL_RUN    0x0008 /* reads back 1 while the processor runs */
@@ -78,6 +78,7 @@ enum {
 #define IA_DS_STATUS_HSYNC  0x0800
 #define IA_DS_STATUS_VSYNC  0x1000
 #define IA_DS_STATUS_BLANK  0x2000 /* vertical blanking */
+#define IA_DS_STATUS_FIELD  0x8000 /* changes with every frame, or field if interlaced */
 #define IA_DS_STATUS_HBLANK 0x4000
 
 #define IA_DS_INDEX_STEP  0x10
@@ -133,10 +134,15 @@ typedef struct ia_host_t {
     uint8_t  monitor_id;  /* the four ID pins of the display connector */
     uint8_t  running;     /* the display processor is out of reset */
     int      ahead;       /* cycles it has run more than it was asked to */
+    uint32_t slice_start; /* the processor's clock at frame_pos */
 
     dcp_t    dcp;
     uint32_t dcp_io[DCP_IO_SIZE];     /* pixel, CRT controller and SPD registers */
     uint32_t run_first;               /* where in pixel_run the fetched pixels start */
+    uint16_t local_last;              /* the last halfword of local memory moved */
+    uint8_t  drawing_stuck;           /* resets until a hanging command is over */
+    uint8_t *pair_byte;               /* the last 1-bit pixel's byte, during a command */
+    uint8_t  pair_old;                /* and what was in it before the command */
     uint32_t run_size;                /* size of the copy buffer in pixels */
     uint32_t drawing_done;            /* dcp.clock when the drawing unit is free again */
 
@@ -201,6 +207,7 @@ extern void ia_host_watch(ia_host_t *ia, uint16_t port);
    set by IA_REG_MODE and IA_REG_PAGE. */
 extern int     ia_host_window_is_rom(const ia_host_t *ia);
 extern uint8_t ia_host_window_read(const ia_host_t *ia, uint32_t offset);
+extern uint8_t ia_host_window_readb(const ia_host_t *ia, uint32_t offset);
 extern void    ia_host_window_write(ia_host_t *ia, uint32_t offset, uint8_t val);
 /* POS[1] x00001xx in the ADF: neither ROM nor window. */
 extern int ia_host_rom_disabled(const ia_host_t *ia);

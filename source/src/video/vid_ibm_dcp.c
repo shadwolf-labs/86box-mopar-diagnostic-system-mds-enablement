@@ -24,7 +24,7 @@
  *            branch forms, return stack, address spaces.
  *          - The opcode numbers come from analysis of the card program that
  *            IBM's driver IMGAIDOS.SYS loads, and were then measured.
- *          - CARD: results of 1,952 single-instruction runs on a card in
+ *          - CARD: results of about 5,000 short programs run on a card in
  *            December 2026. Everything below follows them unless marked
  *            "unconfirmed".
  *
@@ -56,6 +56,12 @@
 #include <86box/vid_ibm_dcp.h>
 
 #define FLAG_BIT(n) (1u << (n))
+
+/* Until when a product or quotient is taken to be awaited. The time itself has
+   not been measured. */
+#ifndef DCP_UNIT_CYCLES
+#    define DCP_UNIT_CYCLES 34
+#endif
 
 static uint32_t
 sext(uint32_t val, int bits)
@@ -223,7 +229,7 @@ io_write(dcp_t *dcp, uint8_t reg, uint32_t val)
 {
     switch (reg) {
         case DCP_IO_FLAGS:
-            dcp->flags = val;
+            dcp->flags = val & DCP_FLAGS;
             break;
         case DCP_IO_RH:
             dcp->rh = val;
@@ -335,7 +341,9 @@ op_bit(dcp_t *dcp, int row, int r, uint32_t n)
                 *p |= bit;
             break;
         case 1:
-            set_result(dcp, old & bit);
+            set_result(dcp, bit); /* CARD: the sign is that of the bit's place */
+            dcp->eq = !(old & bit);
+            dcp->gt = !dcp->neg && !dcp->eq;
             return;
         case 2:
         case 5:
@@ -349,20 +357,25 @@ op_bit(dcp_t *dcp, int row, int r, uint32_t n)
             *p ^= bit;
             break;
     }
+    dcp->flags &= DCP_FLAGS;
     set_result(dcp, *p);
     dcp->eq = !(old & bit);
     dcp->gt = !dcp->neg && !dcp->eq;
 }
 
-/* Column 3: shifts. The carry is the last bit shifted out. */
+/* Column 3: shifts. The carry is the last bit shifted out. Rows 0, 1 and 7 are
+   plain shifts, 4 and 5 rotate. Rows 2 and 3 go on with a value of more than
+   one register: they shift in what the shift before them has shifted out. */
 static void
 op_shift(dcp_t *dcp, int row, int r, uint32_t n)
 {
     const uint32_t old   = dcp->r[r];
-    int            carry = 0;
+    const uint32_t before = dcp->shifted; /* the operand of the shift before */
+    int            carry  = 0;
 
+    dcp->shifted = old;
     if (row == 6)
-        return; /* no effect */
+        return; /* no other effect */
 
     n &= 31;
     if (n != 0) {
@@ -377,10 +390,14 @@ op_shift(dcp_t *dcp, int row, int r, uint32_t n)
                 dcp->r[r] = old >> n;
                 break;
             case 2:
+                dcp->r[r] = (old << n) | (before >> (32 - n));
+                break;
+            case 3:
+                dcp->r[r] = (old >> n) | (before << (32 - n));
+                break;
             case 4:
                 dcp->r[r] = (old << n) | (old >> (32 - n));
                 break;
-            case 3:
             case 5:
                 dcp->r[r] = (old >> n) | (old << (32 - n));
                 break;
@@ -417,30 +434,59 @@ divide(dcp_t *dcp, uint32_t hi, uint32_t lo, uint32_t d)
     dcp->rh = (uint32_t) rem;
 }
 
-/* The same with signs. The quotient is rounded towards 0 and the remainder has
-   the sign of the dividend. */
+/* The same with signs: the absolute values are divided and the signs put on
+   afterwards, so the quotient is rounded towards 0 and the remainder has the sign
+   of the dividend. CARD: this one works on 32 bits only, and corrects the
+   remainder at the end if another step brings it past 0. Again it only shows if
+   the quotient does not fit. */
 static void
 divide_signed(dcp_t *dcp, uint32_t hi, uint32_t lo, uint32_t d)
 {
     const int negative = hi >> 31;
     const int unequal  = negative ^ (d >> 31);
     uint64_t  dividend = ((uint64_t) hi << 32) | lo;
+    uint32_t  rem;
 
     if (negative)
         dividend = 0 - dividend;
-    divide(dcp, (uint32_t) (dividend >> 32), (uint32_t) dividend, (d >> 31) ? (0 - d) : d);
-    if (unequal)
-        dcp->rl = 0 - dcp->rl;
-    if (negative)
-        dcp->rh = 0 - dcp->rh;
+    if (d >> 31)
+        d = 0 - d;
+    /* CARD: a quotient that does not fit into 31 bits and a sign */
+    dcp->unit_overflow = (dividend / d) > (0x7fffffffu + (uint64_t) unequal);
+    lo = (uint32_t) dividend;
+    rem = (uint32_t) (dividend >> 32) - d;
+
+    for (int i = 0; i < 32; i++) {
+        const int below = rem >> 31;
+
+        rem = (rem << 1) | (lo >> 31);
+        rem = below ? (rem + d) : (rem - d);
+        lo  = (lo << 1) | !(rem >> 31);
+    }
+    if (rem >> 31) {
+        if ((uint32_t) (rem + d) < d) /* a carry */
+            rem += d;
+    } else if (rem >= d)
+        rem -= d;
+
+    dcp->rl = unequal ? (0 - lo) : lo;
+    dcp->rh = negative ? (0 - rem) : rem;
 }
 
-/* 21-3D: multiply and divide by a register. */
+/* 21-3D: multiply and divide by a register. CARD: starting one while another is
+   still running leaves values of neither; that is not modelled. */
 static void
-op_multiply(dcp_t *dcp, int row, int r, uint32_t val)
+op_multiply(dcp_t *dcp, int row, int r, int s)
 {
+    const uint32_t val = dcp->r[s];
+    const uint32_t hi  = dcp->r[s & 14]; /* a 64-bit value: an even register */
+    const uint32_t lo  = dcp->r[s | 1];  /* and the one after it */
     const uint32_t a = dcp->r[r];
     uint64_t       p;
+
+    dcp->unit_done     = dcp->clock + DCP_UNIT_CYCLES;
+    dcp->unit_lt       = (a ^ val) >> 31;
+    dcp->unit_overflow = 0;
 
     switch (row) {
         case 0:           /* 32 by 32 bits, signed */
@@ -453,17 +499,15 @@ op_multiply(dcp_t *dcp, int row, int r, uint32_t val)
             else
                 divide(dcp, 0, val, a);
             break;
-        case 2: /* 64 by 32 bits, signed: the lower half of the dividend is what */
-        case 3: /* RL held before. The same, unsigned. IBM's program uses neither.
-                   CARD, except signed if the quotient does not fit: then the
-                   card leaves other values than these */
-            if (a == 0) {
-                dcp->rh = dcp->rl;
-                dcp->rl = val;
+        case 2: /* 64 by 32 bits, signed: a pair of registers is the dividend */
+        case 3: /* the same, unsigned */
+            if (a == 0) { /* CARD: the remainder is 0 for a negative dividend */
+                dcp->rh = ((row == 2) && (hi >> 31)) ? 0 : lo;
+                dcp->rl = hi;
             } else if (row == 2)
-                divide_signed(dcp, val, dcp->rl, a);
+                divide_signed(dcp, hi, lo, a);
             else
-                divide(dcp, val, dcp->rl, a);
+                divide(dcp, hi, lo, a);
             break;
         case 4: /* signed */
         case 6:
@@ -539,8 +583,8 @@ op_unary(dcp_t *dcp, int row, int r)
     }
 }
 
-/* 20-3F: constant and short-count forms. Returns 0 if not known. */
-static int
+/* 20-3F: constant and short-count forms. */
+static void
 op_immediate(dcp_t *dcp, uint16_t op)
 {
     const int row    = (op >> 10) & 7;
@@ -550,12 +594,12 @@ op_immediate(dcp_t *dcp, uint16_t op)
     uint32_t  val;
 
     if (column == 1) {
-        op_multiply(dcp, row, r, dcp->r[n]);
-        return 1;
+        op_multiply(dcp, row, r, n);
+        return;
     }
     if (column != 0) {
         op_column(dcp, column, row, r, n);
-        return 1;
+        return;
     }
 
     switch (n) {
@@ -580,16 +624,18 @@ op_immediate(dcp_t *dcp, uint16_t op)
             if (row < 5)
                 op_column(dcp, 0, row, r, val);
             break;
+        case 5: /* CARD: in every row; what it is for is not known */
+            dcp->r[r] = 0xffffffff;
+            break;
         case 6:
             op_column(dcp, 2, row, r, fetch(dcp) >> 4);
             break;
         case 7:
             op_column(dcp, 3, row, r, fetch(dcp) >> 4);
             break;
-        default:
-            return 0;
+        default: /* CARD: no effect */
+            break;
     }
-    return 1;
 }
 
 /* 40-5F: register-register. */
@@ -625,20 +671,45 @@ wait_for_store(dcp_t *dcp)
 }
 
 /* Accesses stay within one aligned longword and halfword. A longword at an
-   address ending in 2 transfers only one halfword; on a load the other half
-   reads as the upper half of the address. Measured on local memory; the
-   program relies on the same for halfwords in PC memory. */
+   address ending in 2 transfers only one halfword, over the lower half of the
+   bus; on a load the upper half is then what the last transfer left there.
+   CARD, on local memory; the program relies on the same for halfwords in PC
+   memory. dcp->upper follows the upper half of the bus. */
+static void
+upper_loaded(dcp_t *dcp, uint32_t addr, uint32_t val, int size)
+{
+    if (addr & 2)
+        return;
+    if (size == 4)
+        dcp->upper = val >> 16;
+    else if (size == 2)
+        dcp->upper = val;
+    else if (addr & 0x80000000) /* PC memory: no second access just for this */
+        dcp->upper = val * 0x101;
+    else
+        dcp->upper = dcp->bus.read(dcp->bus.priv, addr & ~3u, 2);
+}
+
+static void
+upper_stored(dcp_t *dcp, uint32_t addr, uint32_t val, int size)
+{
+    if (!(addr & 2))
+        dcp->upper = (size == 4) ? (val >> 16) : ((size == 2) ? (val & 0xffff) : ((val & 0xff) * 0x101));
+}
+
 static uint32_t
 load(dcp_t *dcp, uint32_t addr, int size)
 {
+    uint32_t val;
+
     wait_for_store(dcp);
     dcp->clock += (size == 4) ? 2 : 1; /* CARD: 3 cycles, or 2 up to a halfword */
 
-    if (size == 1)
-        return dcp->bus.read(dcp->bus.priv, addr, size);
     if ((size == 4) && (addr & 2))
-        return (addr & 0xffff0000) | dcp->bus.read(dcp->bus.priv, addr & ~1u, 2);
-    return dcp->bus.read(dcp->bus.priv, addr & ~(uint32_t) (size - 1), size);
+        return (dcp->upper << 16) | dcp->bus.read(dcp->bus.priv, addr & ~1u, 2);
+    val = dcp->bus.read(dcp->bus.priv, addr & ~(uint32_t) (size - 1), size);
+    upper_loaded(dcp, addr, val, size);
+    return val;
 }
 
 static void
@@ -648,6 +719,7 @@ store(dcp_t *dcp, uint32_t addr, uint32_t val, int size)
        has to wait for it. */
     wait_for_store(dcp);
     dcp->store_done = dcp->clock + ((size == 4) ? 3 : 2);
+    upper_stored(dcp, addr, val, size);
 
     if (size == 1)
         dcp->bus.write(dcp->bus.priv, addr, val, size);
@@ -700,8 +772,11 @@ op_memory(dcp_t *dcp, uint16_t op)
     }
 
     if ((form < 6) && (form & 1)) {
-        val = data;
-        store(dcp, addr, val, size);
+        store(dcp, addr, data, size);
+        if (size == 1) /* CARD: the conditions follow the part that is stored */
+            val = (uint32_t) (int8_t) data;
+        else
+            val = (size == 2) ? (uint32_t) (int16_t) data : data;
     } else {
         val = load(dcp, addr, size);
         if (form >= 6)
@@ -717,8 +792,8 @@ op_memory(dcp_t *dcp, uint16_t op)
     dcp->gt    = !dcp->lt;
 }
 
-/* A0-AB: 1010 i01c cccc 0ttt, conditional jump, call and return. */
-static int
+/* A2, A3, AA, AB: 1010 i01c cccc 0ttt, conditional jump, call and return. */
+static void
 op_sequencer(dcp_t *dcp, uint16_t op)
 {
     const int cond  = ((op >> 4) & 15) | ((op >> 4) & 16);
@@ -742,9 +817,9 @@ op_sequencer(dcp_t *dcp, uint16_t op)
                 if ((op & 15) == 5) /* return from interrupt */
                     dcp->flags |= DCP_FLAG_IE;
             }
-            return 1;
-        default:
-            return 0;
+            return;
+        default: /* CARD: no effect */
+            return;
     }
 
     if (taken) {
@@ -752,12 +827,10 @@ op_sequencer(dcp_t *dcp, uint16_t op)
             push(dcp, dcp->pc);
         dcp->pc = target;
     }
-    return 1;
 }
 
-/* One instruction whose first word has been fetched. Returns 0 if the opcode
-   is not known. */
-static int
+/* One instruction whose first word has been fetched. */
+static void
 execute(dcp_t *dcp, uint16_t op)
 {
     const int r = op & 15;
@@ -768,19 +841,20 @@ execute(dcp_t *dcp, uint16_t op)
         case 0x1:
             /* A signed 6-bit constant; the row is in bits 10-12. */
             op_arithmetic(dcp, op >> 10, r, sext((op >> 4) & 63, 6));
-            return 1;
+            return;
         case 0x2:
         case 0x3:
-            return op_immediate(dcp, op);
+            op_immediate(dcp, op);
+            return;
         case 0x4:
         case 0x5:
             op_register(dcp, op);
-            return 1;
+            return;
         case 0x6:
         case 0x7:
         case 0x8:
             op_memory(dcp, op);
-            return 1;
+            return;
         case 0x9:
             if (op & 0x0800)
                 io_write(dcp, (op >> 4) & 127, dcp->r[r]);
@@ -788,13 +862,22 @@ execute(dcp_t *dcp, uint16_t op)
                 dcp->r[r] = io_read(dcp, (op >> 4) & 127);
             if (!(op & 0x0800)) {
                 set_result(dcp, dcp->r[r]);
+                /* CARD: if the program had to wait for a product or quotient,
+                   conditions 0, 5 and 6 are those of the operation: whether it
+                   did not fit, and whether the signs of its operands differ
+                   (also if it is unsigned), allowing for overflow as usual. */
+                if ((((op >> 4) & 126) == DCP_IO_RH) && ((int32_t) (dcp->unit_done - dcp->clock) > 0)) {
+                    dcp->overflow = dcp->unit_overflow;
+                    dcp->lt       = dcp->unit_lt ^ dcp->unit_overflow;
+                    dcp->gt       = !dcp->lt;
+                }
                 dcp->clock++; /* CARD: reading takes 2 cycles, writing 1 */
             }
-            return 1;
+            return;
         case 0xa:
             if ((op & 0xf600) == 0xa200)
-                return op_sequencer(dcp, op);
-            if ((op & 0xf400) == 0xa400) {
+                op_sequencer(dcp, op);
+            else if ((op & 0xf400) == 0xa400) {
                 /* A6: call the address in a register. A4: jump to it, as bit 9
                    is what makes the difference (an inference, not measured; only
                    the later drivers use it). */
@@ -803,32 +886,29 @@ execute(dcp_t *dcp, uint16_t op)
                         push(dcp, dcp->pc);
                     dcp->pc = dcp->r[r];
                 }
-                return 1;
-            }
-            if ((op >> 8) == 0xa0) {
-                /* Loop like BF, but the next instruction is executed first
-                   either way. */
-                const uint32_t target = dcp->pc + (sext(op & 0xff, 8) << 1);
-                const int      again  = (dcp->loop != 0);
-
+            } else {
+                /* A0: loop like BF, but the next instruction is executed first
+                   either way. CARD: A1, A8 and A9 do the same. */
+                if (dcp->loop != 0) {
+                    dcp->delay    = 2; /* this instruction and the next */
+                    dcp->delay_pc = dcp->pc + (sext(op & 0xff, 8) << 1);
+                }
                 dcp->loop = (dcp->loop - 1) & 0xffff;
-                if (!execute(dcp, fetch(dcp)))
-                    return 0;
-                if (again)
-                    dcp->pc = target;
-                return 1;
             }
-            return 0;
+            return;
         case 0xb:
-            if ((op >> 8) != 0xbf)
-                return 0;
+            /* 1011 iccc dddddddd: loop unless a condition holds. BF, whose
+               condition never does, is the ordinary loop. CARD: the counter
+               stays as it is when the condition ends the loop. */
+            if (condition(dcp, (op >> 8) & 7) ^ ((op >> 11) & 1))
+                return;
             /* Ends when the counter was 0: n - 1 is loaded for n passes. */
             if (dcp->loop != 0) {
                 dcp->pc += sext(op & 0xff, 8) << 1;
                 dcp->clock++; /* DCP: a taken branch costs one more */
             }
             dcp->loop = (dcp->loop - 1) & 0xffff;
-            return 1;
+            return;
         default: /* 11ic cccc dddddddd */
             q = op & 0xff;
             q = (q == 0) ? sext(fetch(dcp), 16) : sext(q, 8);
@@ -836,7 +916,7 @@ execute(dcp_t *dcp, uint16_t op)
                 dcp->pc += q << 1;
                 dcp->clock++;
             }
-            return 1;
+            return;
     }
 }
 
@@ -847,8 +927,19 @@ dcp_reset(dcp_t *dcp)
 
     memset(dcp, 0, sizeof(dcp_t));
     dcp->bus   = bus;
-    dcp->flags = DCP_FLAG_WATCH_OWN; /* CARD */
+    dcp->flags = DCP_FLAG_READY; /* CARD */
     set_result(dcp, 0);
+}
+
+/* Whether the host still has to acknowledge the last request (DCP_IO_HOST). */
+void
+dcp_host_busy(dcp_t *dcp, int busy)
+{
+    dcp->host_busy = busy;
+    if (busy)
+        dcp->flags &= ~DCP_FLAG_READY;
+    else
+        dcp->flags |= DCP_FLAG_READY;
 }
 
 void
@@ -863,23 +954,26 @@ dcp_run(dcp_t *dcp, int count)
     const uint32_t start = dcp->clock;
 
     while (((int) (dcp->clock - start) < count) && (dcp->stop == DCP_RUNNING)) {
-        const uint32_t pc     = dcp->pc;
-        const uint32_t wanted = DCP_FLAG_IE | DCP_FLAG_ATTN | DCP_FLAG_ATTN_MASK;
-
         /* DCP: taken between instructions; the address is pushed,
-           interrupts are disabled and there is one vector, at 6. */
-        if ((dcp->flags & wanted) == wanted) {
+           interrupts are disabled and there is one vector, at 6. CARD: each of
+           the three sources has a flag that enables it, the next higher one. */
+        if ((dcp->flags & DCP_FLAG_IE) && !dcp->delay && (dcp->flags & (dcp->flags >> 1) & (DCP_FLAG_READY | DCP_FLAG_WATCH | DCP_FLAG_ATTN))) {
             push(dcp, dcp->pc);
             dcp->flags &= ~DCP_FLAG_IE;
             dcp->pc = 6;
             continue;
         }
 
-        if (!execute(dcp, fetch(dcp))) {
-            dcp->pc   = pc;
-            dcp->stop = DCP_STOP_UNKNOWN;
-            break;
-        }
+        execute(dcp, fetch(dcp));
+        if (dcp->delay && (--dcp->delay == 0))
+            dcp->pc = dcp->delay_pc;
+
+        /* CARD: a program that clears flag 17 itself reads it as 0 only for the
+           next instructions. */
+        if (dcp->flags & DCP_FLAG_READY)
+            dcp->ready = 0;
+        else if (!dcp->host_busy && (++dcp->ready > 2))
+            dcp->flags |= DCP_FLAG_READY;
     }
     return (int) (dcp->clock - start);
 }

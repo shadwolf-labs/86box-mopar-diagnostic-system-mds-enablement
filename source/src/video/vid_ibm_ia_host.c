@@ -74,13 +74,14 @@ ia_swizzle(uint32_t addr)
     return addr;
 }
 
-/* Data memory. Bit 31 of the address selects the PC's memory. A missing bank
-   of card memory reads as FFh. */
+/* Data memory. Bit 31 of the address selects the PC's memory. Nothing answers
+   in a missing bank of card memory. CARD: the processor then reads what crossed
+   the memory's 16 data lines last. The PC reads FFh. */
 static uint32_t
 ia_dcp_read(void *priv, uint32_t addr, int size)
 {
-    const ia_host_t *ia  = (ia_host_t *) priv;
-    uint32_t         val = 0;
+    ia_host_t *ia  = (ia_host_t *) priv;
+    uint32_t   val = 0;
 
     for (int i = 0; i < size; i++) {
         const uint32_t a = ia_swizzle(addr + i);
@@ -91,8 +92,12 @@ ia_dcp_read(void *priv, uint32_t addr, int size)
                 b = ia->mca_read(ia->mca_priv, a & 0xffffff);
         } else if (ia->local_banks & (1 << ((a & (IA_LOCAL_SIZE - 1)) / IA_BANK_SIZE)))
             b = ia->local[a & (IA_LOCAL_SIZE - 1)];
+        else
+            b = (addr + i) & 1 ? ia->local_last : (ia->local_last >> 8);
         val = (val << 8) | b;
     }
+    if (!(addr & 0x80000000))
+        ia->local_last = (size == 1) ? (val * 0x101) : val;
     return val;
 }
 
@@ -111,6 +116,8 @@ ia_dcp_write(void *priv, uint32_t addr, uint32_t val, int size)
         } else if (ia->local_banks & (1 << ((a & (IA_LOCAL_SIZE - 1)) / IA_BANK_SIZE)))
             ia->local[a & (IA_LOCAL_SIZE - 1)] = b;
     }
+    if (!(addr & 0x80000000))
+        ia->local_last = (size == 1) ? ((val & 0xff) * 0x101) : val;
 }
 
 /* Monitor ID pins 0-2 are bits 5-7 and pin 3 is bit 4. */
@@ -281,20 +288,18 @@ spd_read(ia_host_t *ia, uint8_t index)
     }
 }
 
-/* DS chip status. The low bits are the index, bits 11 to 14 say where the
+/* DS chip status. The low bits are the index, bits 11 to 15 say where the
    picture has got to.
 
-   CARD: 1024 samples in each of two modes show bit 14 (horizontal blanking) and
-   bit 11 (horizontal sync) for as long and as often as registers 0 to 3 say.
-   IBM's program waits for bit 13 (vertical blanking). Bit 12 is taken to be
-   vertical sync, as registers 4 to 7 are for lines what 0 to 3 are for pixels:
-   the later drivers (version 2.10) wait for something of the kind, and get no
-   further if none of the bits but 13 ever changes. A sync pulse ends where the
-   low bits of the position are equal to those of register 3 or 7.
+   CARD: 11 horizontal sync, 12 vertical sync, 13 vertical blanking, 14
+   horizontal blanking, for as long and as often as DS registers 0 to 7 say.
+   A sync pulse ends where the low bits of the position are equal to those of
+   register 3 or 7. Bit 15 changes at the end of each vertical blanking, in
+   every mode; if interlaced, it says which field is shown.
 
    Not emulated: bit 9, which was set around the end of every other line at 1024
-   pixels and all the time at 1600, and bit 15, which only changed while no
-   mode was set. */
+   pixels and now and then in other modes, and what all of them do before a mode
+   has been set. */
 static int
 in_sync(uint32_t pos, uint32_t start, uint32_t end, uint32_t mask)
 {
@@ -308,12 +313,15 @@ ds_status(const ia_host_t *ia, uint8_t index)
 {
     const uint32_t columns = (ia->ds_reg[IA_DS_ALL_COLUMNS] & 0xfff) + 1;
     const uint32_t lines   = (ia->ds_reg[IA_DS_ALL_LINES] & 0xfff) + 1;
-    const uint64_t pixels  = (uint64_t) ia->frame_pos * columns * lines / ia->frame_cycles;
+    const uint32_t pos     = ia->frame_pos + (ia->running ? (ia->dcp.clock - ia->slice_start) : 0);
+    const uint64_t pixels  = (uint64_t) (pos % ia->frame_cycles) * columns * lines / ia->frame_cycles;
     const uint32_t column  = (uint32_t) (pixels % columns);
     const uint32_t line    = (uint32_t) (pixels / columns);
     uint16_t       val     = index & 0x3f;
 
-    if (ia->frame_pos >= ia->frame_active)
+    if ((ia->frame_count + (pos >= ia->frame_cycles)) & 1)
+        val |= IA_DS_STATUS_FIELD;
+    if ((pos % ia->frame_cycles) >= ia->frame_active)
         val |= IA_DS_STATUS_BLANK;
     if (column > (ia->ds_reg[IA_DS_WIDTH] & 0xfff))
         val |= IA_DS_STATUS_HBLANK;
@@ -460,8 +468,10 @@ ia_dcp_io_read(void *priv, uint8_t reg)
         case IA_IO_SPD_DATA:
             return spd_read(ia, ia->dcp_io[IA_IO_SPD_INDEX] & 0xff);
         case IA_IO_DS_DATA:
+            ia->dcp.clock++;
             return ds_read(ia, &ia->ds_index);
         case IA_IO_DS_INDEX:
+            ia->dcp.clock++; /* CARD: one cycle more than others */
             return ds_status(ia, ia->ds_index);
         case IA_PIX_DST: /* CARD: 48-4B read the destination pointer, 4C-4F the source */
         case 0x49:
@@ -501,9 +511,10 @@ ia_dcp_io_write(void *priv, uint8_t reg, uint32_t val)
         ds_write(ia, &ia->ds_index, val);
     else if (reg == IA_IO_SPD_DATA)
         spd_write(ia, ia->dcp_io[IA_IO_SPD_INDEX] & 0xff, val);
-    if (reg == DCP_IO_HOST)
+    if (reg == DCP_IO_HOST) {
         ia_host_raise(ia, IA_STATUS_DCP);
-    else if (reg >= 0x60)
+        dcp_host_busy(&ia->dcp, 1);
+    } else if (reg >= 0x60)
         ia->drawing_done = ia->dcp.clock + ia_pixel_command(ia, reg, val);
 }
 
@@ -559,6 +570,7 @@ ia_host_init(ia_host_t *ia, uint8_t local_banks)
     ia->code        = calloc(1, IA_CODE_SIZE);
     ia->local       = calloc(1, IA_LOCAL_SIZE);
     ia->local_banks = local_banks;
+    ia->run_size    = IA_PIXEL_RUN;
     ia->pos_id      = (local_banks & 0x80) ? IA_POS_ID_DRAM : IA_POS_ID_BASE;
     if ((ia->code == NULL) || (ia->local == NULL)) {
         ia_host_close(ia);
@@ -596,6 +608,9 @@ ia_host_reset(ia_host_t *ia)
     ia->capture_wanted = 0;
     ia->vga_cycles     = 0;
     ia->drawing_done   = 0;
+    ia->drawing_stuck  = 0;
+    ia->run_first      = 0;
+    ia->run_size       = IA_PIXEL_RUN;
     dcp_reset(&ia->dcp);
     update_frame_length(ia);
 }
@@ -634,31 +649,36 @@ ia_host_io_base(const ia_host_t *ia)
     return 0x0d00 + (((ia->pos[3] & 0x03) + 1) << 12);
 }
 
-/* ADF: POS[1] bits 3-6 select an 8 KB block at C0000h + n * 2000h. DRV
-   (2F19h-2F2Ah): the 4 KB window is the upper half of the block. The lower
-   half is left to the BIOS ROM.
+/* ADF: POS[1] bits 3-6 select an 8 KB block at C0000h + n * 2000h. */
+static uint32_t
+ia_window_block(const ia_host_t *ia)
+{
+    return 0xc0000 + ((uint32_t) ((ia->pos[3] >> 3) & 0x0f) << 13);
+}
 
-   IBM's later drivers (version 2.10, for DOS and Windows) use the whole block:
-   they set the first register to the lower half and the second to the upper,
-   move the page register on by two at a time and write 8 KB for each. So the
-   window then covers the ROM. What other values of the two registers do is not
-   known; here they leave the window in the upper half. */
+/* Whether the window covers a half of the block, 0 or 1. CARD: it covers the
+   4 KB pages of the PC from the first register up to and including the second.
+   Elsewhere the lower half shows the BIOS ROM. DRV: older software only uses
+   the upper half (2F19h-2F2Ah), drivers from version 2.10 on the whole block. */
+static int
+ia_window_covers(const ia_host_t *ia, int half)
+{
+    const uint32_t page = (ia_window_block(ia) / IA_WINDOW_SIZE) + half;
+
+    return (page >= ia->regs[IA_REG_WINDOW0 / 2]) && (page <= ia->regs[IA_REG_WINDOW1 / 2]);
+}
+
+/* The part of the block that is not always ROM. */
 uint32_t
 ia_host_window_base(const ia_host_t *ia)
 {
-    const uint32_t block = 0xc0000 + ((uint32_t) ((ia->pos[3] >> 3) & 0x0f) << 13);
-
-    return (ia_host_window_size(ia) > IA_WINDOW_SIZE) ? block : (block + IA_WINDOW_SIZE);
+    return ia_window_block(ia) + (ia_window_covers(ia, 0) ? 0 : IA_WINDOW_SIZE);
 }
 
 uint32_t
 ia_host_window_size(const ia_host_t *ia)
 {
-    const uint16_t lower = 0xc0 + (((ia->pos[3] >> 3) & 0x0f) << 1);
-
-    if ((ia->regs[IA_REG_WINDOW0 / 2] == lower) && (ia->regs[IA_REG_WINDOW1 / 2] == (lower + 1)))
-        return IA_WINDOW_SIZE * 2;
-    return IA_WINDOW_SIZE;
+    return ia_window_covers(ia, 0) ? (IA_WINDOW_SIZE * 2) : IA_WINDOW_SIZE;
 }
 
 void
@@ -667,32 +687,32 @@ ia_host_raise(ia_host_t *ia, uint16_t bits)
     ia->regs[IA_REG_STATUS / 2] |= bits;
 }
 
+/* The PC's status register. Bit 2 is not a latch: it is there while the
+   processor's flags 19 and 17 are both set, and only if it is enabled. */
+static uint16_t
+host_status(const ia_host_t *ia)
+{
+    const uint32_t both = DCP_FLAG_WATCH | DCP_FLAG_READY;
+    uint16_t       val  = ia->regs[IA_REG_STATUS / 2];
+
+    if (((ia->dcp.flags & both) == both) && (ia->regs[IA_REG_ENABLE / 2] & IA_STATUS_WATCH))
+        val |= IA_STATUS_WATCH;
+    return val;
+}
+
 int
 ia_host_irq(const ia_host_t *ia)
 {
-    return !!(ia->regs[IA_REG_STATUS / 2] & ia->regs[IA_REG_ENABLE / 2]);
+    return !!(host_status(ia) & ia->regs[IA_REG_ENABLE / 2]);
 }
 
 /* The card follows what the PC writes to the palette of the system board VGA.
 
    The program stores the first and last port to watch, 3C8h and 3C9h, in
-   registers 05h and 06h and 2 in 07h. A write to one of them sets flag 19. If
-   flag 17 is 0, this also sets bit 2 of the PC's status register, which can
-   interrupt the PC. The driver then reads the palette and hands it to the
-   program. Clearing the status bit clears the flag.
-
-   All of this was worked out from what version 2.10 of IBM's driver writes to
-   the card: it enables this interrupt alone, and its program shows no VGA
-   picture until the palette has arrived. It has not been measured, except that
-   (CARD) the flag stays clear, whatever the PC does with the VGA, while
-   registers 05h to 07h are empty. What else flag 17 does is not known. */
-static void
-report_watch(ia_host_t *ia)
-{
-    if ((ia->dcp.flags & (DCP_FLAG_WATCH | DCP_FLAG_WATCH_OWN)) == DCP_FLAG_WATCH)
-        ia_host_raise(ia, IA_STATUS_WATCH);
-}
-
+   registers 05h and 06h and 2 in 07h. CARD: an access to one of them sets flag
+   19 of the processor, which can interrupt it. Nothing else happens: the flag
+   stays until the program clears it, and the PC only hears of it from the
+   program. The flag stays clear while registers 05h to 07h are empty. */
 void
 ia_host_watch(ia_host_t *ia, uint16_t port)
 {
@@ -701,7 +721,6 @@ ia_host_watch(ia_host_t *ia, uint16_t port)
     if ((port < (ia->dcp_io[IA_IO_WATCH_FIRST] & 0xffff)) || (port > (ia->dcp_io[IA_IO_WATCH_LAST] & 0xffff)))
         return;
     ia->dcp.flags |= DCP_FLAG_WATCH;
-    report_watch(ia);
 }
 
 /* Let the display go on. */
@@ -727,14 +746,15 @@ ia_host_run(ia_host_t *ia, int count)
 {
     /* The last instruction usually goes past the end: that counts next time. */
     count -= ia->ahead;
+    ia->slice_start = ia->dcp.clock;
     while (count > 0) {
         const int slice = (count > 64) ? 64 : count;
         const int ran   = ia->running ? dcp_run(&ia->dcp, slice) : 0;
         const int done  = (ran > 0) ? ran : slice;
 
         count -= done;
-        report_watch(ia);
         ia_advance_frame(ia, done);
+        ia->slice_start = ia->dcp.clock;
         if (ran <= 0) /* time passes for the VGA all the same */
             ia->vga_cycles -= done;
         vga_finish_capture(ia, 0);
@@ -751,6 +771,8 @@ ia_host_io_read(ia_host_t *ia, uint16_t offset)
         case IA_REG_CONTROL:
             /* CARD: 8 while the processor runs, 0 once it has halted. */
             return ia->running ? IA_CONTROL_RUN : 0;
+        case IA_REG_STATUS:
+            return host_status(ia);
         case IA_REG_DATA:
             return ds_read(ia, &ia->ds_host_index);
         case IA_REG_INDEX:
@@ -774,13 +796,18 @@ ia_host_io_write(ia_host_t *ia, uint16_t offset, uint16_t val)
             /* DCP: only the host can clear the processor's interrupt. DRV
                clears it by writing 1 (0533h, 2E43h). */
             ia->regs[offset / 2] &= ~val;
-            if (val & IA_STATUS_WATCH)
-                ia->dcp.flags &= ~DCP_FLAG_WATCH;
+            if (val & IA_STATUS_DCP)
+                dcp_host_busy(&ia->dcp, 0);
             return;
         case IA_REG_RESET:
             /* CARD: a program loaded over a halted one starts at address 0
                only after this bit has been set and cleared. */
             if (val & 1) {
+                /* CARD: a hanging drawing command keeps the card's memory from
+                   the PC even after a reset. It is over after the reset that
+                   comes with loading the next program. */
+                if (ia->drawing_stuck)
+                    ia->drawing_stuck--;
                 ia->running        = 0;
                 ia->capture_wanted = 0;
                 ia->vga_cycles     = 0;
@@ -819,6 +846,7 @@ ia_host_io_write(ia_host_t *ia, uint16_t offset, uint16_t val)
 static uint8_t *
 ia_window_ptr(const ia_host_t *ia, uint32_t offset)
 {
+    /* The page register belongs to the first 4 KB that the window covers. */
     uint32_t addr = ((uint32_t) ia->regs[IA_REG_PAGE / 2] * IA_WINDOW_SIZE) + (offset & (ia_host_window_size(ia) - 1));
 
     /* DRV: 61h is written before 16-bit values, which then read the same on
@@ -845,7 +873,7 @@ ia_window_ptr(const ia_host_t *ia, uint32_t offset)
 int
 ia_host_window_is_rom(const ia_host_t *ia)
 {
-    return !(ia->regs[IA_REG_MODE / 2] & IA_MODE_NOT_ROM);
+    return !(ia->regs[IA_REG_MODE / 2] & (IA_MODE_LOCAL | IA_MODE_CODE | IA_MODE_NO_ROM));
 }
 
 /* For the PC, whose own pixels start in the low bits, the pixels of a byte can
@@ -864,27 +892,52 @@ ia_window_reorder(const ia_host_t *ia, uint8_t val)
     return val;
 }
 
+/* CARD: the modes without a memory leave the ROM visible in the whole block. */
+static int
+ia_window_shows_memory(const ia_host_t *ia, uint32_t offset)
+{
+    return (ia->regs[IA_REG_MODE / 2] & (IA_MODE_LOCAL | IA_MODE_CODE)) && ia_window_covers(ia, !!(offset & IA_WINDOW_SIZE));
+}
+
+/* One byte of a 16-bit access. */
 uint8_t
 ia_host_window_read(const ia_host_t *ia, uint32_t offset)
 {
     const uint8_t *p;
 
-    if (ia_host_window_is_rom(ia)) {
-        /* CARD: the value after the last bank shows the first one again. */
-        uint32_t bank = ((ia->regs[IA_REG_MODE / 2] >> IA_MODE_BANK_SHIFT) + 1) & 3;
+    if (!ia_window_shows_memory(ia, offset)) {
+        const uint16_t mode = ia->regs[IA_REG_MODE / 2];
+        uint32_t       bank = 0; /* the lower half shows the first bank */
 
-        if ((ia_host_window_size(ia) > IA_WINDOW_SIZE) && !(offset & IA_WINDOW_SIZE))
-            bank = 0; /* the lower half shows the first bank as always */
-
+        if (offset & IA_WINDOW_SIZE) {
+            if (mode & IA_MODE_NO_ROM)
+                return 0xff;
+            /* CARD: the value after the last bank shows the first one again. */
+            bank = ((mode >> IA_MODE_BANK_SHIFT) + 1) & 3;
+        }
         return ia->rom[(bank * IA_WINDOW_SIZE) + (offset & (IA_WINDOW_SIZE - 1))];
     }
-    if (!(ia->regs[IA_REG_MODE / 2] & (IA_MODE_LOCAL | IA_MODE_CODE)))
-        return 0xff;
+
+    /* CARD: after a drawing command that hangs (see ia_pixel_command()). */
+    if (ia->drawing_stuck && !(ia->regs[IA_REG_MODE / 2] & IA_MODE_CODE))
+        return 0x00;
 
     p = ia_window_ptr(ia, offset);
     if (p == NULL)
         return 0xff;
-    return (ia->regs[IA_REG_MODE / 2] & IA_MODE_CODE) ? *p : ia_window_reorder(ia, *p);
+    return ia_window_reorder(ia, *p);
+}
+
+/* CARD: a single byte of instruction RAM is found where it is with mode bit 5,
+   whether that is set or not. */
+uint8_t
+ia_host_window_readb(const ia_host_t *ia, uint32_t offset)
+{
+    const uint16_t mode = ia->regs[IA_REG_MODE / 2];
+
+    if ((mode & IA_MODE_CODE) && !(mode & IA_MODE_HALFWORDS) && ia_window_shows_memory(ia, offset))
+        offset ^= 1;
+    return ia_host_window_read(ia, offset);
 }
 
 /* CARD: a single byte written to instruction RAM lands in both halves of the
@@ -898,7 +951,7 @@ ia_host_window_write(ia_host_t *ia, uint32_t offset, uint8_t val)
         ia_host_window_writew(ia, offset & ~1u, val | (val << 8));
         return;
     }
-    if (!(ia->regs[IA_REG_MODE / 2] & IA_MODE_LOCAL))
+    if (!ia_window_shows_memory(ia, offset))
         return;
     p = ia_window_ptr(ia, offset);
     if (p != NULL)
@@ -908,19 +961,15 @@ ia_host_window_write(ia_host_t *ia, uint32_t offset, uint8_t val)
 void
 ia_host_window_writew(ia_host_t *ia, uint32_t offset, uint16_t val)
 {
-    uint8_t *p;
-
     if (!(ia->regs[IA_REG_MODE / 2] & IA_MODE_CODE)) {
         ia_host_window_write(ia, offset, val & 0xff);
         ia_host_window_write(ia, offset + 1, val >> 8);
         return;
     }
-    p = ia_window_ptr(ia, offset);
-    if (p != NULL)
-        *p = val & 0xff;
-    p = ia_window_ptr(ia, offset + 1);
-    if (p != NULL)
-        *p = val >> 8;
+    if (!ia_window_shows_memory(ia, offset))
+        return;
+    *ia_window_ptr(ia, offset)     = ia_window_reorder(ia, val & 0xff);
+    *ia_window_ptr(ia, offset + 1) = ia_window_reorder(ia, val >> 8);
 }
 
 int

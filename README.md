@@ -12,6 +12,17 @@ IBM PS/2 that it does not have yet:**
 They are three separate patches. Each adds new files and only lists itself in
 the existing ones; nothing 86Box already does is changed.
 
+> **Where this stands (28 December 2026): very close.** The Image Adapter/A now
+> gives the same answer as my real card in 3,520 of 3,535 cases of the newest and
+> hardest test (99.6%), and the MDS runs. One thing that matters is still open: how
+> the card tells the PC that the VGA's colors have changed. IBM's display drivers
+> for Windows, OS/2 and AIX appear to stop there.
+>
+> The next test on the real card is planned for 29 December 2026 and measures
+> exactly that. **The goal is full compatibility within days**, so if you are
+> thinking of taking this on, please read [what is left](#what-is-left) first. The
+> code is still changing, and it may pay to wait for that result.
+
 ## Why this exists
 
 I have a Mopar Diagnostic System (MDS): the cart Chrysler dealers used in the
@@ -59,9 +70,11 @@ IBM made it for document imaging and other high-resolution work, and
 asks for this card to view images. There were
 [drivers for DOS, Windows 3.x, OS/2 and AIX](https://www.ardent-tool.com/video/Image.html).
 
-IBM never published how it is programmed. As far as I know this is the first
-emulation of it, and the [hardware notes](docs/hardware-notes.md) may be the
-first description.
+As far as I know this is the first emulation of it. IBM did publish two Technical
+References for the card, **S15F-2162** (1990) and **S71G-3708** (Image and Image-I
+Adapter/A), but I have not found a copy of either. Everything here was worked out
+from the card itself, see the [hardware notes](docs/hardware-notes.md). **If you
+have one of these manuals, please open an issue.** It could settle what is left.
 
 **What works so far:**
 
@@ -86,19 +99,46 @@ answers compared:
 
 | | Same as the real card |
 |---|---|
-| Image Adapter/A: self-test in the card's own ROM | passes |
-| Image Adapter/A: 8-bit drawing commands | 241 of 241 |
-| Image Adapter/A: mixes and other pixel sizes | 236 of 244 |
-| Image Adapter/A: single processor instructions | 1,920 of 1,952 |
-| Image Adapter/A: memory window, all settings | 135 of 135 |
-| Image Adapter/A: speed of 99 small programs | 97 within 2% |
-| MC-GPIB: earlier tests, all answers | 3,229 of 3,248 |
-| MC-GPIB: the cart test of 27 December 2026 | 303 of 303 |
+| **Image Adapter/A, newest test (28 December 2026)** | **3,520 of 3,535** |
+| - memory window and program memory | 261 of 261 |
+| - calculations, loads, stores and jumps | 2,727 of 2,733 |
+| - long random series of instructions | 159 of 165 |
+| - random drawings | 128 of 130 |
+| - palette flags and picture checksums | 245 of 246 |
+| - undocumented instructions (not in the total) | 123 of 123 |
+| **Image Adapter/A, earlier tests** | |
+| - self-test in the card's own ROM | passes |
+| - drawing commands, mixes and pixel sizes | 485 of 485 |
+| - multiply and divide | 216 of 216 |
+| - single processor instructions | 1,926 of 1,952 |
+| - speed of 99 small programs | 97 within 2% |
+| **MC-GPIB** | |
+| - earlier tests, all answers | 3,229 of 3,248 |
+| - the cart test of 27 December 2026 | 303 of 303 |
+
+Of the 15 cases left, six are ones where the real card itself seems to give a
+different answer from one try to the next, and two look like bad readings. Another 115 random series are not in the total, because they start a
+multiplication or division while another is running. The real card then leaves
+scrambled values, and the emulated one matches 45 of them.
+
+These numbers cover what was tested, and the newest test was aimed at the weak
+spots. They do not mean that 99.6% of everything the card can do is right.
 
 The differences are explained in [hardware-notes.md](docs/hardware-notes.md) and
 [how-it-works.md](docs/how-it-works.md). The test programs, with source, are in
-[`hardware-test/`](hardware-test), with the results of the GPIB card and of the
-last two tests.
+[`hardware-test/`](hardware-test), with the results of the GPIB card and of two
+of the display card tests. The newest display test and its results will be added
+with those of the next one.
+
+### What is left
+
+1. **The palette signal**, described above. After that, IBM's Windows, OS/2 and AIX
+   drivers have to be tried again; they may show something else.
+2. **Overlapping multiplications and divisions.** No software is known to do this.
+3. **One calculating mix with 1-bit pixels**, of which there is a single
+   measurement. No software is known to use it.
+
+All three are measured by the test planned for 29 December.
 
 **Not emulated:** the printer and scanner daughtercard of the Image Adapter/A,
 and its versions with 2 MB of video memory. **Not tested:** anything connected to the serial ports, and
@@ -134,7 +174,7 @@ git apply 2-ibm-dual-async-adapter.patch
 git apply 3-ni-mc-gpib.patch
 ```
 
-They also apply to 86Box as of 27 December 2026 (`c0bce25db`). Then build it as
+They also apply to 86Box as of 29 December 2026 (`64c2e1b00`). Then build it as
 [86Box's documentation](https://86box.readthedocs.io/) describes.
 
 The Image Adapter/A needs a copy of its ROM (16 KB) as
@@ -166,7 +206,9 @@ Anthropic; I supplied the idea, the hardware and the measurements from it. It ha
 **not yet been reviewed by a human programmer**, which 86Box rightly asks for, so
 it has not been submitted to them.
 
-If you want to review it, improve it or bring it into 86Box, please do. You do
+If you want to review it, improve it or bring it into 86Box, please do. See
+[where this stands](#ibm-image-adaptera-and-two-more-ps2-cards-for-86box) at the top:
+the last measurements are expected within days. You do
 not need to ask me, but please do credit me.
 
 ## License

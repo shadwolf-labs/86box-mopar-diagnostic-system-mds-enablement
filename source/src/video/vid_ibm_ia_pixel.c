@@ -161,12 +161,20 @@ compare_allows(uint32_t function, uint32_t d, uint32_t value)
 
 /* Combine one pixel with the destination and store it. Nothing here moves the
    pointers. The color is given as a whole byte of pixels, from which the one
-   at the destination's position is taken; so is the plane mask. */
+   at the destination's position is taken; so is the plane mask.
+
+   CARD: there is no arithmetic on 1-bit values. At 1 bit per pixel the card
+   calculates and compares with pairs of pixels as if they were one of 2 bits,
+   and then stores only the bit of the pixel. The pair is as it was before the
+   command, also if its other half has just been drawn: ia->pair_old holds the
+   byte that the last pixel was in. */
 static void
 put_pixel(ia_host_t *ia, uint32_t color, uint32_t function)
 {
     int      bpp;
     int      pos;
+    int      old;
+    uint32_t written;
     uint8_t *p;
     uint32_t max;
     uint32_t planes;
@@ -182,31 +190,79 @@ put_pixel(ia_host_t *ia, uint32_t color, uint32_t function)
     if (p == NULL)
         return;
 
+    old     = *p;
+    written = (1u << bpp) - 1; /* the bits to store */
+    if (bpp == 1) {
+        if (p == ia->pair_byte)
+            old = ia->pair_old;
+        ia->pair_byte = p;
+        ia->pair_old  = (uint8_t) old;
+        written <<= pos & 1;
+        pos &= ~1;
+        bpp = 2;
+    }
+
     max    = (1u << bpp) - 1;
     planes = (ia->dcp_io[IA_PIX_PLANES] >> pos) & max;
     s      = (color >> pos) & planes;
-    d      = (*p >> pos) & planes;
+    d      = (old >> pos) & planes;
     if (!compare_allows(ia->dcp_io[IA_PIX_COMPARE_FN], d, (ia->dcp_io[IA_PIX_COMPARE] >> pos) & planes))
         return;
 
     function &= 31;
     val = (function < 16) ? mix_logic(function, s, d) : mix_arithmetic(function, s, d, max, planes);
-    *p  = (*p & ~(planes << pos)) | ((val & planes) << pos);
+    /* CARD: at 1 bit the functions that halve leave the pair's high bit 0. */
+    if ((written != max) && (function >= 16) && ((function & 7) >= 5))
+        val &= 1;
+    planes &= written;
+    *p = (*p & ~(planes << pos)) | ((val & planes) << pos);
 }
 
-/* Draw in the foreground or background color. At 1 bit per pixel the choice is
-   itself the source pixel. CARD: neither color nor the foreground mix has any
-   effect then. DRV: a mix does work, and the program sets both registers to
-   it, so it has to be the background mix that counts. */
+/* Draw in the foreground or background color. */
 static void
 draw(ia_host_t *ia, int foreground)
 {
-    if (PIXELS_LOG2(ia->dcp_io[IA_PIX_DST_MODE]) == 0)
-        put_pixel(ia, foreground ? 0xff : 0x00, ia->dcp_io[IA_PIX_BG_MIX]);
-    else if (foreground)
+    if (foreground)
         put_pixel(ia, ia->dcp_io[IA_PIX_FG_COLOR], ia->dcp_io[IA_PIX_FG_MIX]);
     else
         put_pixel(ia, ia->dcp_io[IA_PIX_BG_COLOR], ia->dcp_io[IA_PIX_BG_MIX]);
+}
+
+/* A byte in which every pixel has the value data. */
+static uint32_t
+repeat(uint32_t data, int bpp)
+{
+    data &= (1u << bpp) - 1;
+    for (int width = bpp; width < 8; width *= 2)
+        data |= data << width;
+    return data;
+}
+
+/* The same as repeat() for one of a run of pixels. At 1 bit per pixel the byte
+   repeats a pair: the pixel and its other half, which is the next or the last
+   one of the run. */
+static uint32_t
+repeat_pair(const ia_host_t *ia, uint32_t data, uint32_t last, uint32_t next)
+{
+    const uint32_t mode = ia->dcp_io[IA_PIX_DST_MODE];
+    const uint32_t odd  = ia->dcp_io[IA_PIX_DST] & 1; /* the low bit of a pair */
+
+    if (PIXELS_LOG2(mode) != 0)
+        return repeat(data, 1 << PIXELS_LOG2(mode));
+    if ((mode & (IA_MODE_AXIAL | IA_MODE_X_MAJOR)) != (IA_MODE_AXIAL | IA_MODE_X_MAJOR))
+        last = next = data; /* not a horizontal run */
+    if (odd ^ !!(mode & IA_MODE_X_NEG))
+        next = last;
+    return repeat(odd ? (((next & 1) << 1) | (data & 1)) : (((data & 1) << 1) | (next & 1)), 2);
+}
+
+/* Draw a given byte of pixels; the mode register still selects the mix. */
+static void
+draw_data(ia_host_t *ia, uint32_t color)
+{
+    const int foreground = !!(ia->dcp_io[IA_PIX_DST_MODE] & IA_MODE_FG);
+
+    put_pixel(ia, color, ia->dcp_io[foreground ? IA_PIX_FG_MIX : IA_PIX_BG_MIX]);
 }
 
 /* For single pixels and lines the mode register makes the choice. */
@@ -214,20 +270,6 @@ static void
 draw_selected(ia_host_t *ia)
 {
     draw(ia, !!(ia->dcp_io[IA_PIX_DST_MODE] & IA_MODE_FG));
-}
-
-/* Draw a given pixel value; the mode register still selects the mix. */
-static void
-draw_data(ia_host_t *ia, uint32_t data)
-{
-    const int bpp        = 1 << PIXELS_LOG2(ia->dcp_io[IA_PIX_DST_MODE]);
-    const int foreground = !!(ia->dcp_io[IA_PIX_DST_MODE] & IA_MODE_FG);
-
-    /* Repeat the value to fill a byte. */
-    data &= (1u << bpp) - 1;
-    for (int width = bpp; width < 8; width *= 2)
-        data |= data << width;
-    put_pixel(ia, data, ia->dcp_io[foreground ? IA_PIX_FG_MIX : IA_PIX_BG_MIX]);
 }
 
 /* Move the destination (IA_PIX_DST) or source (IA_PIX_SRC) one pixel. */
@@ -245,22 +287,22 @@ step(ia_host_t *ia, int map, uint32_t mode)
 }
 
 /* Move after a command for a single pixel. Its low three bits say how: 0 stays,
-   1 and 6 move straight along the major axis, all others diagonally. Software
+   1 and 6 move as the mode register says, all others diagonally. Software
    uses 0 to 2 only. CARD. */
 static void
 step_after(ia_host_t *ia, int map, uint8_t reg)
 {
-    const uint32_t mode = ia->dcp_io[map + (IA_PIX_DST_MODE - IA_PIX_DST)] & ~IA_MODE_AXIAL;
+    const uint32_t mode = ia->dcp_io[map + (IA_PIX_DST_MODE - IA_PIX_DST)];
 
     switch (reg & 7) {
         case 0:
             break;
         case 1:
         case 6:
-            step(ia, map, mode | IA_MODE_AXIAL);
+            step(ia, map, mode);
             break;
         default:
-            step(ia, map, mode);
+            step(ia, map, mode & ~IA_MODE_AXIAL);
             break;
     }
 }
@@ -272,8 +314,33 @@ ia_pixel_line_step(ia_host_t *ia, int diagonal)
 {
     if (!(ia->dcp_io[IA_PIX_DST_MODE] & IA_MODE_LINE))
         return;
+    ia->pair_byte = NULL;
     draw_selected(ia);
     step(ia, IA_PIX_DST, (ia->dcp_io[IA_PIX_DST_MODE] & ~IA_MODE_AXIAL) | (diagonal ? 0 : IA_MODE_AXIAL));
+}
+
+/* Draw count pixels in the colors that the pattern register selects: 16 bits,
+   high bit first, repeated. CARD: the register turns around while it is used, so
+   that the next command goes on with the bit after the last one. At 1 bit per
+   pixel the bit is itself the pixel. Neither color nor the foreground mix has
+   any effect then. */
+static void
+draw_pattern(ia_host_t *ia, uint32_t count)
+{
+    const uint32_t mode    = ia->dcp_io[IA_PIX_DST_MODE];
+    uint32_t       pattern = ia->dcp_io[IA_PIX_PATTERN] & 0xffff;
+
+    for (uint32_t i = 0; i < count; i++) {
+        const uint32_t bit = pattern >> 15;
+
+        if (PIXELS_LOG2(mode) == 0)
+            put_pixel(ia, repeat_pair(ia, bit, pattern, pattern >> 14), ia->dcp_io[IA_PIX_BG_MIX]);
+        else
+            draw(ia, bit);
+        pattern = ((pattern << 1) | bit) & 0xffff;
+        step(ia, IA_PIX_DST, mode);
+    }
+    ia->dcp_io[IA_PIX_PATTERN] = pattern;
 }
 
 /* Copies go through a buffer of 64 bytes. Fetching fills it with whole
@@ -326,6 +393,7 @@ ia_pixel_command(ia_host_t *ia, uint8_t reg, uint32_t val)
     const uint32_t dst_mode = ia->dcp_io[IA_PIX_DST_MODE];
     uint32_t       count    = 1;
 
+    ia->pair_byte = NULL;
     switch (reg) {
         case 0x60: /* one pixel */
         case 0x61:
@@ -342,27 +410,21 @@ ia_pixel_command(ia_host_t *ia, uint8_t reg, uint32_t val)
         case 0x69:
         case 0x6a:
         case 0x6b: /* not used by software */
-            draw_data(ia, val);
+            draw_data(ia, repeat(val, 1 << PIXELS_LOG2(dst_mode)));
+            ia->dcp_io[IA_PIX_PATTERN] = val; /* CARD */
             step_after(ia, IA_PIX_DST, reg);
             break;
         case 0x74: /* expand up to 16 bits of a character, high bit first.
-                      CARD: the counter goes down by one for each */
-            for (count = 0; count < 16;) {
-                draw(ia, (val >> (15 - count)) & 1);
-                step(ia, IA_PIX_DST, dst_mode);
-                count++;
-                if (ia->dcp_io[IA_PIX_COUNT] == 0)
-                    break;
-                ia->dcp_io[IA_PIX_COUNT]--;
-            }
+                      CARD: they replace the pattern, and the counter goes down
+                      by one for each */
+            count = (ia->dcp_io[IA_PIX_COUNT] < 16) ? (ia->dcp_io[IA_PIX_COUNT] + 1) : 16;
+            ia->dcp_io[IA_PIX_PATTERN] = val;
+            draw_pattern(ia, count);
+            ia->dcp_io[IA_PIX_COUNT] -= (count > ia->dcp_io[IA_PIX_COUNT]) ? ia->dcp_io[IA_PIX_COUNT] : count;
             break;
-        case 0x75: /* val + 1 pixels through the pattern. CARD: that is the low
-                      16 bits of its register, high bit first, repeated */
+        case 0x75: /* val + 1 pixels through the pattern */
             count = (val & 0xffff) + 1;
-            for (uint32_t i = 0; i < count; i++) {
-                draw(ia, (ia->dcp_io[IA_PIX_PATTERN] >> (15 - (i & 15))) & 1);
-                step(ia, IA_PIX_DST, dst_mode);
-            }
+            draw_pattern(ia, count);
             ia->dcp_io[IA_PIX_COUNT] = 0;
             break;
         case 0x76: /* A short sloping line whose steps are known beforehand. The
@@ -389,7 +451,9 @@ ia_pixel_command(ia_host_t *ia, uint8_t reg, uint32_t val)
         case 0x79: /* draw the val + 1 pixels fetched by 7D */
             count = (val & 0xffff) + 1;
             for (uint32_t i = 0; i < count; i++) {
-                uint32_t data = ia->pixel_run[(ia->run_first + i) & (ia->run_size - 1)];
+                const uint32_t at   = ia->run_first + i;
+                const uint32_t mask = ia->run_size - 1;
+                uint32_t       data = repeat_pair(ia, ia->pixel_run[at & mask], ia->pixel_run[(at - 1) & mask], ia->pixel_run[(at + 1) & mask]);
 
                 /* CARD: 1-bit pixels become all ones, whatever they were, if
                    they are copied to larger ones. */
@@ -398,6 +462,7 @@ ia_pixel_command(ia_host_t *ia, uint8_t reg, uint32_t val)
                 draw_data(ia, data);
                 step(ia, IA_PIX_DST, dst_mode);
             }
+            ia->dcp_io[IA_PIX_COUNT] = 0; /* CARD */
             break;
         case 0x7c: /* step the source in the direction given */
             step(ia, IA_PIX_SRC, val);
@@ -406,8 +471,10 @@ ia_pixel_command(ia_host_t *ia, uint8_t reg, uint32_t val)
             count = (val & 0xffff) + 1;
             fetch_run(ia, count);
             return 4 + ((((count << PIXELS_LOG2(ia->dcp_io[IA_PIX_SRC_MODE])) / 8) + 1) / 4); /* CARD */
-        default: /* CARD: 70-73, 7A, 7B, 7E and 7F make the card hang. They are
-                    ignored here; no software is known to use them */
+        default: /* CARD: 70-73, 7A, 7B, 7E and 7F make the processor hang until
+                    the PC resets it; no software is known to use them */
+            ia->dcp.stop      = DCP_STOP_DRAWING;
+            ia->drawing_stuck = 2;
             break;
     }
     return drawing_time(ia, count);

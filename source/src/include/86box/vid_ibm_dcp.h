@@ -10,7 +10,7 @@
  *
  *          A 32-bit processor with 16-bit instruction words, described in
  *          A. Gay, "A VLSI display controller and processor", COMPEURO 89
- *          (cited as DCP). The opcode numbers were never published; see
+ *          (cited as DCP). It does not give the opcode numbers; see
  *          vid_ibm_dcp.c.
  *
  *          The core knows nothing about 86Box or the rest of the card. It
@@ -38,16 +38,19 @@ enum {
     DCP_IO_SCAN  = 0x0f  /* leading zeros of the last result */
 };
 
-#define DCP_FLAG_IE        (1u << 16) /* interrupts enabled */
-#define DCP_FLAG_WATCH_OWN (1u << 17) /* flag 19 is not reported to the PC; CARD: reads 1 after a reset */
-#define DCP_FLAG_WATCH     (1u << 19) /* a watched port was used; see ia_host_watch() */
-#define DCP_FLAG_ATTN      (1u << 21) /* attention from the host */
-#define DCP_FLAG_ATTN_MASK (1u << 22) /* attention enabled */
+#define DCP_FLAG_IE         (1u << 16) /* interrupts enabled */
+#define DCP_FLAG_READY      (1u << 17) /* the host has acknowledged the last request */
+#define DCP_FLAG_READY_MASK (1u << 18) /* flag 17 interrupts */
+#define DCP_FLAG_WATCH      (1u << 19) /* a watched port was used; see ia_host_watch() */
+#define DCP_FLAG_WATCH_MASK (1u << 20) /* flag 19 interrupts */
+#define DCP_FLAG_ATTN       (1u << 21) /* attention from the host */
+#define DCP_FLAG_ATTN_MASK  (1u << 22) /* attention interrupts */
+#define DCP_FLAGS           0x007fffff /* CARD: 23 and 24 stay 0; 25-31 are taken to do the same */
 
 typedef enum dcp_stop_t {
     DCP_RUNNING = 0,
-    DCP_STOP_UNKNOWN, /* instruction not implemented; pc points at it */
-    DCP_STOP_STACK    /* return stack over- or underflow */
+    DCP_STOP_STACK,  /* return stack over- or underflow */
+    DCP_STOP_DRAWING /* waits for the drawing unit, which does not answer */
 } dcp_stop_t;
 
 typedef struct dcp_bus_t {
@@ -73,6 +76,11 @@ typedef struct dcp_t {
     uint32_t   rh;
     uint32_t   rl;
     uint32_t   loop;
+    uint32_t unit_done; /* when the last multiplication or division is finished */
+    int      unit_lt;   /* the signs of its operands differ */
+    int      unit_overflow; /* the quotient does not fit */
+    uint32_t delay_pc; /* where a loop with delay (A0) goes on */
+    int      delay;    /* after so many instructions */
     uint32_t   pc; /* byte address */
     uint32_t   stack[DCP_STACK_SIZE];
     uint32_t   sp;
@@ -83,6 +91,10 @@ typedef struct dcp_t {
     uint8_t    carry;
     uint8_t    overflow;
     uint32_t   result; /* last result, for DCP_IO_SCAN */
+    int        host_busy; /* see dcp_host_busy() */
+    int        ready;   /* instructions since flag 17 was cleared */
+    uint32_t   upper;  /* upper half of the last longword loaded */
+    uint32_t   shifted; /* the operand of the last shift */
     uint32_t   clock; /* cycles executed, free-running */
     uint32_t   store_done; /* when the last store to memory is finished */
     dcp_stop_t stop;
@@ -92,6 +104,7 @@ typedef struct dcp_t {
 extern void dcp_reset(dcp_t *dcp);
 /* Latch an attention from the host. */
 extern void dcp_attention(dcp_t *dcp);
+extern void dcp_host_busy(dcp_t *dcp, int busy);
 /* Execute for about count cycles and return the number used. */
 extern int dcp_run(dcp_t *dcp, int count);
 

@@ -158,7 +158,7 @@ main(void)
         failures++;
     }
 
-    /* Divide r2:RL by r1, measured on a card; the last two do not fit. */
+    /* Divide r2:r3 by r1, measured on a card; the last two do not fit. */
     for (int i = 0; i < 5; i++) {
         static const uint32_t cases[5][6] = {
             { 0x2921, 0xffffffff, 0xffffffff, 1, 0xffffffff, 0          },
@@ -172,7 +172,7 @@ main(void)
         code[0]  = cases[i][0];
         dcp.r[1] = cases[i][1];
         dcp.r[2] = cases[i][2];
-        dcp.rl   = cases[i][3];
+        dcp.r[3] = cases[i][3];
         (void) dcp_run(&dcp, 1);
         if ((dcp.rl != cases[i][4]) || (dcp.rh != cases[i][5])) {
             printf("divide %d: %08x rest %08x\n", i, dcp.rl, dcp.rh);
@@ -180,13 +180,53 @@ main(void)
         }
     }
 
-    /* An unknown instruction must stop with pc unchanged. */
-    dcp_reset(&dcp);
-    code[0] = 0xb000;
-    (void) dcp_run(&dcp, 4);
-    if ((dcp.stop != DCP_STOP_UNKNOWN) || (dcp.pc != 0)) {
-        printf("unknown instruction did not stop\n");
-        failures++;
+    /* CARD: the conditions when a quotient is read at once. r2 is 20805h, r1 and
+       r3 as listed; then conditions 0, 5 and 6. */
+    for (int i = 0; i < 4; i++) {
+        static const uint32_t cases[4][5] = {
+            { 0x0000ffff, 0x771a4c61, 1, 1, 0 },
+            { 0xffff4c1f, 0x6d7c2a78, 1, 0, 1 },
+            { 0x29a57c35, 0xffff1e23, 0, 0, 1 },
+            { 0x80000000, 0xffff8000, 0, 1, 0 }
+        };
+
+        dcp_reset(&dcp);
+        code[0]  = 0x2921;
+        code[1]  = 0x9081;
+        dcp.r[1] = cases[i][0];
+        dcp.r[2] = 0x20805;
+        dcp.r[3] = cases[i][1];
+        (void) dcp_run(&dcp, 2);
+        if (((uint32_t) dcp.overflow != cases[i][2]) || ((uint32_t) dcp.lt != cases[i][3]) || ((uint32_t) dcp.gt != cases[i][4])) {
+            printf("conditions after a division %d: %d %d %d\n", i, dcp.overflow, dcp.lt, dcp.gt);
+            failures++;
+        }
+    }
+
+    /* CARD: 1011 iccc loops only while a condition does not hold. */
+    for (int inverted = 0; inverted < 2; inverted++)
+        for (int eq = 0; eq < 2; eq++) {
+            const int again = (eq == inverted);
+
+            dcp_reset(&dcp);
+            dcp.loop = 3;
+            dcp.eq   = eq;
+            code[0]  = (inverted ? 0xb900 : 0xb100) | 0x10;
+            (void) dcp_run(&dcp, 1);
+            if ((dcp.pc != (again ? 0x22 : 2)) || (dcp.loop != (again ? 2 : 3))) {
+                printf("conditional loop %d %d: pc %x loop %x\n", inverted, eq, dcp.pc, dcp.loop);
+                failures++;
+            }
+        }
+
+    /* A loop with delay as the instruction that is delayed; every opcode must
+       leave the interpreter in order, whatever it does to the program. */
+    for (uint32_t op = 0; op < 0x10000; op++) {
+        dcp_reset(&dcp);
+        dcp.loop = 5;
+        for (int i = 0; i < 8; i++)
+            code[i] = op;
+        (void) dcp_run(&dcp, 8);
     }
 
     printf("%s\n", failures ? "FAIL" : "PASS");

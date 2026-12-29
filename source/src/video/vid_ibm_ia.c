@@ -56,7 +56,8 @@
  *
  *          WHERE THE KNOWLEDGE COMES FROM
  *
- *          IBM never published how this card is programmed. What is here was
+ *          IBM published two Technical References for this card (S15F-2162
+ *          and S71G-3708), but no copy of either was found. What is here was
  *          worked out from what IBM's driver and card program do, and then
  *          measured on a real card. Comments name the source:
  *
@@ -429,7 +430,19 @@ ibm_ia_window_readb(uint32_t addr, void *priv)
     mca_feedback_set();
     if (ia_host_window_is_rom(&dev->host))
         cycles -= ISA_CYCLES(IA_ROM_WAIT);
-    return ia_host_window_read(&dev->host, addr & ((IA_WINDOW_SIZE * 2) - 1));
+    return ia_host_window_readb(&dev->host, addr & ((IA_WINDOW_SIZE * 2) - 1));
+}
+
+static uint16_t
+ibm_ia_window_readw(uint32_t addr, void *priv)
+{
+    const ibm_ia_t *dev = (ibm_ia_t *) priv;
+
+    mca_feedback_set();
+    if (ia_host_window_is_rom(&dev->host))
+        cycles -= ISA_CYCLES(IA_ROM_WAIT);
+    addr &= (IA_WINDOW_SIZE * 2) - 1;
+    return ia_host_window_read(&dev->host, addr) | (ia_host_window_read(&dev->host, addr + 1) << 8);
 }
 
 static void
@@ -546,7 +559,7 @@ ibm_ia_init(const device_t *info)
     /* The card program loads only the green palette for these. */
     dev->host.monitor_mono = (dev->host.monitor_id == 5) || (dev->host.monitor_id == 7);
 
-    mem_mapping_add(&dev->window, 0, 0, ibm_ia_window_readb, NULL, NULL,
+    mem_mapping_add(&dev->window, 0, 0, ibm_ia_window_readb, ibm_ia_window_readw, NULL,
                     ibm_ia_window_writeb, ibm_ia_window_writew, NULL, NULL, MEM_MAPPING_EXTERNAL, dev);
     mem_mapping_disable(&dev->window);
     mem_mapping_add(&dev->rom, 0, 0, ibm_ia_rom_readb, NULL, NULL,

@@ -53,28 +53,30 @@ test_pos(ia_host_t *ia)
 static void
 test_window(ia_host_t *ia)
 {
+    ia_host_io_write(ia, IA_REG_WINDOW0, 0xdf); /* the upper half */
+    ia_host_io_write(ia, IA_REG_WINDOW1, 0xdf);
     ia_host_io_write(ia, IA_REG_PAGE, 2);
     ia_host_io_write(ia, IA_REG_MODE, 0x63);
-    ia_host_window_writew(ia, 0x010, 0x12a5);
+    ia_host_window_writew(ia, 0x1010, 0x12a5);
     CHECK(ia->code[0x2010] == 0xa5);
     CHECK(ia->code[0x2011] == 0x12);
-    ia_host_window_write(ia, 0x013, 0x77); /* fills the whole word */
+    ia_host_window_write(ia, 0x1013, 0x77); /* fills the whole word */
     CHECK(ia->code[0x2012] == 0x77);
     CHECK(ia->code[0x2013] == 0x77);
     ia_host_io_write(ia, IA_REG_MODE, 0x43); /* the bytes of a word exchanged */
-    ia_host_window_writew(ia, 0x014, 0x12a5);
+    ia_host_window_writew(ia, 0x1014, 0x12a5);
     CHECK(ia->code[0x2014] == 0x12);
     CHECK(ia->code[0x2015] == 0xa5);
     CHECK(ia->local[0x2010] == 0x00);
 
     ia_host_io_write(ia, IA_REG_MODE, 0x61);
-    CHECK(ia_host_window_read(ia, 0x010) == 0x00);
-    ia_host_window_write(ia, 0x010, 0x5a);
+    CHECK(ia_host_window_read(ia, 0x1010) == 0x00);
+    ia_host_window_write(ia, 0x1010, 0x5a);
     CHECK(ia->local[0x2010] == 0x5a);
 
     ia_host_io_write(ia, IA_REG_PAGE, 0x100); /* bank 1 is not fitted */
-    ia_host_window_write(ia, 0x000, 0x12);
-    CHECK(ia_host_window_read(ia, 0x000) == 0xff);
+    ia_host_window_write(ia, 0x1000, 0x12);
+    CHECK(ia_host_window_read(ia, 0x1000) == 0xff);
 }
 
 static void
@@ -120,21 +122,20 @@ test_rom(ia_host_t *ia)
 {
     for (uint32_t i = 0; i < IA_ROM_SIZE; i++)
         ia->rom[i] = i / IA_WINDOW_SIZE;
+    CHECK(ia_host_window_read(ia, 0x0123) == 0);
     for (int bank = 0; bank < 4; bank++) {
         ia_host_io_write(ia, IA_REG_MODE, bank << IA_MODE_BANK_SHIFT);
-        CHECK(ia_host_window_read(ia, 0x123) == ((bank + 1) & 3));
+        CHECK(ia_host_window_read(ia, 0x1123) == ((bank + 1) & 3));
     }
     ia_host_io_write(ia, IA_REG_MODE, 0x40);
-    CHECK(ia_host_window_read(ia, 0x123) == 0xff);
+    CHECK(ia_host_window_read(ia, 0x1123) == 0xff);
 }
 
-/* The window can take the place of the ROM as well, and is 8 KB then. */
+/* The window covers the PC's 4 KB pages from one register up to the other. */
 static void
 test_wide_window(ia_host_t *ia)
 {
     ia_host_pos_write(ia, 0x103, 0x58); /* D6000h */
-    CHECK(ia_host_window_base(ia) == 0xd7000);
-    CHECK(ia_host_window_size(ia) == 0x1000);
     ia_host_io_write(ia, IA_REG_WINDOW0, 0xd7);
     ia_host_io_write(ia, IA_REG_WINDOW1, 0xd7);
     CHECK(ia_host_window_base(ia) == 0xd7000);
@@ -143,23 +144,27 @@ test_wide_window(ia_host_t *ia)
     CHECK(ia_host_window_base(ia) == 0xd6000);
     CHECK(ia_host_window_size(ia) == 0x2000);
 
+    /* the page register belongs to the first page that is covered */
     ia_host_io_write(ia, IA_REG_MODE, 0x61);
     ia_host_io_write(ia, IA_REG_PAGE, 0x20);
     ia_host_window_writew(ia, 0x0010, 0x1234);
     ia_host_window_writew(ia, 0x1010, 0x5678);
     ia_host_io_write(ia, IA_REG_WINDOW0, 0xd7);
-    CHECK(ia_host_window_read(ia, 0x1010) == 0x34); /* 4 KB again */
+    CHECK(ia_host_window_read(ia, 0x1010) == 0x34);
     ia_host_io_write(ia, IA_REG_PAGE, 0x21);
     CHECK(ia_host_window_read(ia, 0x1010) == 0x78);
 }
 
-/* A write to a watched port asks the PC for the palette, if flag 17 is clear. */
+/* An access to a watched port sets flag 19. The PC sees bit 2 only while flag
+   17 is set as well and the bit is enabled. */
 static void
 test_watch(ia_host_t *ia)
 {
     ia->running = 1;
     ia_host_io_write(ia, IA_REG_STATUS, 0xffff);
+    ia_host_io_write(ia, IA_REG_ENABLE, 0);
     ia->dcp.flags                 = 0;
+    ia->dcp_io[IA_IO_WATCH]       = 0;
     ia->dcp_io[IA_IO_WATCH_FIRST] = 0x800003c8;
     ia->dcp_io[IA_IO_WATCH_LAST]  = 0x800003c9;
     ia_host_watch(ia, 0x3c9);
@@ -169,12 +174,13 @@ test_watch(ia_host_t *ia)
     CHECK(ia->dcp.flags == 0);
     ia_host_watch(ia, 0x3c9);
     CHECK(ia->dcp.flags == DCP_FLAG_WATCH);
-    CHECK(ia_host_io_read(ia, IA_REG_STATUS) == IA_STATUS_WATCH);
-    ia_host_io_write(ia, IA_REG_STATUS, IA_STATUS_WATCH);
-    CHECK(ia->dcp.flags == 0);
-    ia->dcp.flags = DCP_FLAG_WATCH_OWN;
-    ia_host_watch(ia, 0x3c8);
+    ia->dcp.flags |= DCP_FLAG_READY;
     CHECK(ia_host_io_read(ia, IA_REG_STATUS) == 0);
+    ia_host_io_write(ia, IA_REG_ENABLE, IA_STATUS_WATCH);
+    CHECK(ia_host_io_read(ia, IA_REG_STATUS) == IA_STATUS_WATCH);
+    ia->dcp.flags &= ~DCP_FLAG_WATCH;
+    CHECK(ia_host_io_read(ia, IA_REG_STATUS) == 0);
+    ia_host_io_write(ia, IA_REG_ENABLE, 0);
     ia->dcp_io[IA_IO_WATCH] = 0;
     ia->running             = 0;
 }
@@ -332,6 +338,39 @@ test_drawing(ia_host_t *ia)
     ia_pixel_command(ia, 0x75, 16);
     CHECK((ia->local[0 ^ 1] == 1) && (ia->local[1 ^ 1] == 0) && (ia->local[15 ^ 1] == 1) && (ia->local[16 ^ 1] == 1));
     CHECK(ia->dcp_io[IA_PIX_DST] == 17);
+    CHECK(ia->dcp_io[IA_PIX_PATTERN] == 0x0003); /* it has gone round by one */
+    ia_pixel_command(ia, 0x69, 0x8000);          /* writes the pattern as well */
+    ia->dcp_io[IA_PIX_COUNT] = 9;
+    ia_pixel_command(ia, 0x74, 0x0040); /* ten bits of a character */
+    CHECK((ia->local[27 ^ 1] == 1) && (ia->dcp_io[IA_PIX_PATTERN] == 1) && (ia->dcp_io[IA_PIX_COUNT] == 0));
+
+    /* CARD: 1-bit pixels are compared in pairs. These drawings are four of
+       those made on the card: byte before, compare byte, and byte after 0 was
+       drawn wherever the pair is less. */
+    for (int i = 0; i < 4; i++) {
+        static const uint8_t pairs[4][3] = {
+            { 0x9a, 0xfc, 0x02 }, { 0x9d, 0xfc, 0x0d }, { 0xa3, 0xfc, 0x03 }, { 0x94, 0xfc, 0x00 }
+        };
+
+        ia->local[0x2000 ^ 1]         = pairs[i][0];
+        ia->dcp_io[IA_PIX_DST]        = 0x2000 * 8;
+        ia->dcp_io[IA_PIX_DST_MODE]   = 0xc03;
+        ia->dcp_io[IA_PIX_PATTERN]    = 0;
+        ia->dcp_io[IA_PIX_COMPARE]    = pairs[i][1];
+        ia->dcp_io[IA_PIX_COMPARE_FN] = 2;
+        ia_pixel_command(ia, 0x75, 7);
+        CHECK(ia->local[0x2000 ^ 1] == pairs[i][2]);
+    }
+    ia->dcp_io[IA_PIX_COMPARE_FN] = 0;
+    ia->dcp_io[IA_PIX_DST_MODE]   = 0xf03;
+
+    /* CARD: this command never ends */
+    ia_pixel_command(ia, 0x7b, 0);
+    CHECK(ia->dcp.stop == DCP_STOP_DRAWING);
+    ia_host_io_write(ia, IA_REG_RESET, 1);
+    CHECK((ia->dcp.stop == DCP_RUNNING) && ia->drawing_stuck);
+    ia_host_io_write(ia, IA_REG_RESET, 1);
+    CHECK(!ia->drawing_stuck);
 
     /* CARD: a run longer than the buffer of 64 bytes replaces its beginning */
     for (int i = 0; i < 256; i++)
@@ -353,6 +392,7 @@ main(void)
 
     if (!ia_host_init(&ia, 0x01))
         return 1;
+    ia_pixel_command(&ia, 0x79, 0xffff); /* safe before anything was fetched */
     test_pos(&ia);
     test_window(&ia);
     test_registers(&ia);

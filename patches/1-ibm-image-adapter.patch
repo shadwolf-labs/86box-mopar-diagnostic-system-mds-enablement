@@ -48,10 +48,10 @@ index 0bff5f8c7..64def3c65 100644
  extern uint32_t isa_mem_size;               /* (C) memory size (ISA Memory Cards) */
 diff --git a/src/include/86box/vid_ibm_dcp.h b/src/include/86box/vid_ibm_dcp.h
 new file mode 100644
-index 000000000..8b8ed2420
+index 000000000..dc06153eb
 --- /dev/null
 +++ b/src/include/86box/vid_ibm_dcp.h
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,111 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -64,7 +64,7 @@ index 000000000..8b8ed2420
 + *
 + *          A 32-bit processor with 16-bit instruction words, described in
 + *          A. Gay, "A VLSI display controller and processor", COMPEURO 89
-+ *          (cited as DCP). The opcode numbers were never published; see
++ *          (cited as DCP). It does not give the opcode numbers; see
 + *          vid_ibm_dcp.c.
 + *
 + *          The core knows nothing about 86Box or the rest of the card. It
@@ -92,16 +92,19 @@ index 000000000..8b8ed2420
 +    DCP_IO_SCAN  = 0x0f  /* leading zeros of the last result */
 +};
 +
-+#define DCP_FLAG_IE        (1u << 16) /* interrupts enabled */
-+#define DCP_FLAG_WATCH_OWN (1u << 17) /* flag 19 is not reported to the PC; CARD: reads 1 after a reset */
-+#define DCP_FLAG_WATCH     (1u << 19) /* a watched port was used; see ia_host_watch() */
-+#define DCP_FLAG_ATTN      (1u << 21) /* attention from the host */
-+#define DCP_FLAG_ATTN_MASK (1u << 22) /* attention enabled */
++#define DCP_FLAG_IE         (1u << 16) /* interrupts enabled */
++#define DCP_FLAG_READY      (1u << 17) /* the host has acknowledged the last request */
++#define DCP_FLAG_READY_MASK (1u << 18) /* flag 17 interrupts */
++#define DCP_FLAG_WATCH      (1u << 19) /* a watched port was used; see ia_host_watch() */
++#define DCP_FLAG_WATCH_MASK (1u << 20) /* flag 19 interrupts */
++#define DCP_FLAG_ATTN       (1u << 21) /* attention from the host */
++#define DCP_FLAG_ATTN_MASK  (1u << 22) /* attention interrupts */
++#define DCP_FLAGS           0x007fffff /* CARD: 23 and 24 stay 0; 25-31 are taken to do the same */
 +
 +typedef enum dcp_stop_t {
 +    DCP_RUNNING = 0,
-+    DCP_STOP_UNKNOWN, /* instruction not implemented; pc points at it */
-+    DCP_STOP_STACK    /* return stack over- or underflow */
++    DCP_STOP_STACK,  /* return stack over- or underflow */
++    DCP_STOP_DRAWING /* waits for the drawing unit, which does not answer */
 +} dcp_stop_t;
 +
 +typedef struct dcp_bus_t {
@@ -127,6 +130,11 @@ index 000000000..8b8ed2420
 +    uint32_t   rh;
 +    uint32_t   rl;
 +    uint32_t   loop;
++    uint32_t unit_done; /* when the last multiplication or division is finished */
++    int      unit_lt;   /* the signs of its operands differ */
++    int      unit_overflow; /* the quotient does not fit */
++    uint32_t delay_pc; /* where a loop with delay (A0) goes on */
++    int      delay;    /* after so many instructions */
 +    uint32_t   pc; /* byte address */
 +    uint32_t   stack[DCP_STACK_SIZE];
 +    uint32_t   sp;
@@ -137,6 +145,10 @@ index 000000000..8b8ed2420
 +    uint8_t    carry;
 +    uint8_t    overflow;
 +    uint32_t   result; /* last result, for DCP_IO_SCAN */
++    int        host_busy; /* see dcp_host_busy() */
++    int        ready;   /* instructions since flag 17 was cleared */
++    uint32_t   upper;  /* upper half of the last longword loaded */
++    uint32_t   shifted; /* the operand of the last shift */
 +    uint32_t   clock; /* cycles executed, free-running */
 +    uint32_t   store_done; /* when the last store to memory is finished */
 +    dcp_stop_t stop;
@@ -146,6 +158,7 @@ index 000000000..8b8ed2420
 +extern void dcp_reset(dcp_t *dcp);
 +/* Latch an attention from the host. */
 +extern void dcp_attention(dcp_t *dcp);
++extern void dcp_host_busy(dcp_t *dcp, int busy);
 +/* Execute for about count cycles and return the number used. */
 +extern int dcp_run(dcp_t *dcp, int count);
 +
@@ -181,10 +194,10 @@ index 000000000..4d75fdd9a
 +#endif /*VIDEO_IBM_IA_H*/
 diff --git a/src/include/86box/vid_ibm_ia_host.h b/src/include/86box/vid_ibm_ia_host.h
 new file mode 100644
-index 000000000..db7fcd314
+index 000000000..6a4445e37
 --- /dev/null
 +++ b/src/include/86box/vid_ibm_ia_host.h
-@@ -0,0 +1,222 @@
+@@ -0,0 +1,229 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -244,10 +257,10 @@ index 000000000..db7fcd314
 +#define IA_MODE_REVERSE2  0x0008 /* reverse the pixels in a byte, 2 bits each */
 +#define IA_MODE_SWAP      0x0010 /* exchange the halfwords of a longword */
 +#define IA_MODE_HALFWORDS 0x0020 /* 16-bit values read the same on both sides */
-+#define IA_MODE_BANK_SHIFT 7     /* with bits 0, 1 and 6 clear: the bank of the ROM */
-+#define IA_MODE_NOT_ROM   0x0043
++#define IA_MODE_BANK_SHIFT 7     /* the bank of the ROM, where no memory shows */
++#define IA_MODE_NO_ROM    0x0040 /* the ROM's upper banks do not show */
 +#define IA_STATUS_DCP     0x0001 /* request from the display processor */
-+#define IA_STATUS_WATCH   0x0004 /* the PC has used a port that is watched */
++#define IA_STATUS_WATCH   0x0004 /* DRV: a watched port of the PC was used */
 +#define IA_CONTROL_ATTN   0x0002 /* attention to the display processor */
 +#define IA_CONTROL_HALT   0x0004
 +#define IA_CONTROL_RUN    0x0008 /* reads back 1 while the processor runs */
@@ -265,6 +278,7 @@ index 000000000..db7fcd314
 +#define IA_DS_STATUS_HSYNC  0x0800
 +#define IA_DS_STATUS_VSYNC  0x1000
 +#define IA_DS_STATUS_BLANK  0x2000 /* vertical blanking */
++#define IA_DS_STATUS_FIELD  0x8000 /* changes with every frame, or field if interlaced */
 +#define IA_DS_STATUS_HBLANK 0x4000
 +
 +#define IA_DS_INDEX_STEP  0x10
@@ -320,10 +334,15 @@ index 000000000..db7fcd314
 +    uint8_t  monitor_id;  /* the four ID pins of the display connector */
 +    uint8_t  running;     /* the display processor is out of reset */
 +    int      ahead;       /* cycles it has run more than it was asked to */
++    uint32_t slice_start; /* the processor's clock at frame_pos */
 +
 +    dcp_t    dcp;
 +    uint32_t dcp_io[DCP_IO_SIZE];     /* pixel, CRT controller and SPD registers */
 +    uint32_t run_first;               /* where in pixel_run the fetched pixels start */
++    uint16_t local_last;              /* the last halfword of local memory moved */
++    uint8_t  drawing_stuck;           /* resets until a hanging command is over */
++    uint8_t *pair_byte;               /* the last 1-bit pixel's byte, during a command */
++    uint8_t  pair_old;                /* and what was in it before the command */
 +    uint32_t run_size;                /* size of the copy buffer in pixels */
 +    uint32_t drawing_done;            /* dcp.clock when the drawing unit is free again */
 +
@@ -388,6 +407,7 @@ index 000000000..db7fcd314
 +   set by IA_REG_MODE and IA_REG_PAGE. */
 +extern int     ia_host_window_is_rom(const ia_host_t *ia);
 +extern uint8_t ia_host_window_read(const ia_host_t *ia, uint32_t offset);
++extern uint8_t ia_host_window_readb(const ia_host_t *ia, uint32_t offset);
 +extern void    ia_host_window_write(ia_host_t *ia, uint32_t offset, uint8_t val);
 +/* POS[1] x00001xx in the ADF: neither ROM nor window. */
 +extern int ia_host_rom_disabled(const ia_host_t *ia);
@@ -678,10 +698,10 @@ index 5489ffedd..0339fedae 100644
      vid_xga.c
 diff --git a/src/video/vid_ibm_dcp.c b/src/video/vid_ibm_dcp.c
 new file mode 100644
-index 000000000..af376e1e2
+index 000000000..9fde1bbfa
 --- /dev/null
 +++ b/src/video/vid_ibm_dcp.c
-@@ -0,0 +1,885 @@
+@@ -0,0 +1,979 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -708,7 +728,7 @@ index 000000000..af376e1e2
 + *            branch forms, return stack, address spaces.
 + *          - The opcode numbers come from analysis of the card program that
 + *            IBM's driver IMGAIDOS.SYS loads, and were then measured.
-+ *          - CARD: results of 1,952 single-instruction runs on a card in
++ *          - CARD: results of about 5,000 short programs run on a card in
 + *            December 2026. Everything below follows them unless marked
 + *            "unconfirmed".
 + *
@@ -740,6 +760,12 @@ index 000000000..af376e1e2
 +#include <86box/vid_ibm_dcp.h>
 +
 +#define FLAG_BIT(n) (1u << (n))
++
++/* Until when a product or quotient is taken to be awaited. The time itself has
++   not been measured. */
++#ifndef DCP_UNIT_CYCLES
++#    define DCP_UNIT_CYCLES 34
++#endif
 +
 +static uint32_t
 +sext(uint32_t val, int bits)
@@ -907,7 +933,7 @@ index 000000000..af376e1e2
 +{
 +    switch (reg) {
 +        case DCP_IO_FLAGS:
-+            dcp->flags = val;
++            dcp->flags = val & DCP_FLAGS;
 +            break;
 +        case DCP_IO_RH:
 +            dcp->rh = val;
@@ -1019,7 +1045,9 @@ index 000000000..af376e1e2
 +                *p |= bit;
 +            break;
 +        case 1:
-+            set_result(dcp, old & bit);
++            set_result(dcp, bit); /* CARD: the sign is that of the bit's place */
++            dcp->eq = !(old & bit);
++            dcp->gt = !dcp->neg && !dcp->eq;
 +            return;
 +        case 2:
 +        case 5:
@@ -1033,20 +1061,25 @@ index 000000000..af376e1e2
 +            *p ^= bit;
 +            break;
 +    }
++    dcp->flags &= DCP_FLAGS;
 +    set_result(dcp, *p);
 +    dcp->eq = !(old & bit);
 +    dcp->gt = !dcp->neg && !dcp->eq;
 +}
 +
-+/* Column 3: shifts. The carry is the last bit shifted out. */
++/* Column 3: shifts. The carry is the last bit shifted out. Rows 0, 1 and 7 are
++   plain shifts, 4 and 5 rotate. Rows 2 and 3 go on with a value of more than
++   one register: they shift in what the shift before them has shifted out. */
 +static void
 +op_shift(dcp_t *dcp, int row, int r, uint32_t n)
 +{
 +    const uint32_t old   = dcp->r[r];
-+    int            carry = 0;
++    const uint32_t before = dcp->shifted; /* the operand of the shift before */
++    int            carry  = 0;
 +
++    dcp->shifted = old;
 +    if (row == 6)
-+        return; /* no effect */
++        return; /* no other effect */
 +
 +    n &= 31;
 +    if (n != 0) {
@@ -1061,10 +1094,14 @@ index 000000000..af376e1e2
 +                dcp->r[r] = old >> n;
 +                break;
 +            case 2:
++                dcp->r[r] = (old << n) | (before >> (32 - n));
++                break;
++            case 3:
++                dcp->r[r] = (old >> n) | (before << (32 - n));
++                break;
 +            case 4:
 +                dcp->r[r] = (old << n) | (old >> (32 - n));
 +                break;
-+            case 3:
 +            case 5:
 +                dcp->r[r] = (old >> n) | (old << (32 - n));
 +                break;
@@ -1101,30 +1138,59 @@ index 000000000..af376e1e2
 +    dcp->rh = (uint32_t) rem;
 +}
 +
-+/* The same with signs. The quotient is rounded towards 0 and the remainder has
-+   the sign of the dividend. */
++/* The same with signs: the absolute values are divided and the signs put on
++   afterwards, so the quotient is rounded towards 0 and the remainder has the sign
++   of the dividend. CARD: this one works on 32 bits only, and corrects the
++   remainder at the end if another step brings it past 0. Again it only shows if
++   the quotient does not fit. */
 +static void
 +divide_signed(dcp_t *dcp, uint32_t hi, uint32_t lo, uint32_t d)
 +{
 +    const int negative = hi >> 31;
 +    const int unequal  = negative ^ (d >> 31);
 +    uint64_t  dividend = ((uint64_t) hi << 32) | lo;
++    uint32_t  rem;
 +
 +    if (negative)
 +        dividend = 0 - dividend;
-+    divide(dcp, (uint32_t) (dividend >> 32), (uint32_t) dividend, (d >> 31) ? (0 - d) : d);
-+    if (unequal)
-+        dcp->rl = 0 - dcp->rl;
-+    if (negative)
-+        dcp->rh = 0 - dcp->rh;
++    if (d >> 31)
++        d = 0 - d;
++    /* CARD: a quotient that does not fit into 31 bits and a sign */
++    dcp->unit_overflow = (dividend / d) > (0x7fffffffu + (uint64_t) unequal);
++    lo = (uint32_t) dividend;
++    rem = (uint32_t) (dividend >> 32) - d;
++
++    for (int i = 0; i < 32; i++) {
++        const int below = rem >> 31;
++
++        rem = (rem << 1) | (lo >> 31);
++        rem = below ? (rem + d) : (rem - d);
++        lo  = (lo << 1) | !(rem >> 31);
++    }
++    if (rem >> 31) {
++        if ((uint32_t) (rem + d) < d) /* a carry */
++            rem += d;
++    } else if (rem >= d)
++        rem -= d;
++
++    dcp->rl = unequal ? (0 - lo) : lo;
++    dcp->rh = negative ? (0 - rem) : rem;
 +}
 +
-+/* 21-3D: multiply and divide by a register. */
++/* 21-3D: multiply and divide by a register. CARD: starting one while another is
++   still running leaves values of neither; that is not modelled. */
 +static void
-+op_multiply(dcp_t *dcp, int row, int r, uint32_t val)
++op_multiply(dcp_t *dcp, int row, int r, int s)
 +{
++    const uint32_t val = dcp->r[s];
++    const uint32_t hi  = dcp->r[s & 14]; /* a 64-bit value: an even register */
++    const uint32_t lo  = dcp->r[s | 1];  /* and the one after it */
 +    const uint32_t a = dcp->r[r];
 +    uint64_t       p;
++
++    dcp->unit_done     = dcp->clock + DCP_UNIT_CYCLES;
++    dcp->unit_lt       = (a ^ val) >> 31;
++    dcp->unit_overflow = 0;
 +
 +    switch (row) {
 +        case 0:           /* 32 by 32 bits, signed */
@@ -1137,17 +1203,15 @@ index 000000000..af376e1e2
 +            else
 +                divide(dcp, 0, val, a);
 +            break;
-+        case 2: /* 64 by 32 bits, signed: the lower half of the dividend is what */
-+        case 3: /* RL held before. The same, unsigned. IBM's program uses neither.
-+                   CARD, except signed if the quotient does not fit: then the
-+                   card leaves other values than these */
-+            if (a == 0) {
-+                dcp->rh = dcp->rl;
-+                dcp->rl = val;
++        case 2: /* 64 by 32 bits, signed: a pair of registers is the dividend */
++        case 3: /* the same, unsigned */
++            if (a == 0) { /* CARD: the remainder is 0 for a negative dividend */
++                dcp->rh = ((row == 2) && (hi >> 31)) ? 0 : lo;
++                dcp->rl = hi;
 +            } else if (row == 2)
-+                divide_signed(dcp, val, dcp->rl, a);
++                divide_signed(dcp, hi, lo, a);
 +            else
-+                divide(dcp, val, dcp->rl, a);
++                divide(dcp, hi, lo, a);
 +            break;
 +        case 4: /* signed */
 +        case 6:
@@ -1223,8 +1287,8 @@ index 000000000..af376e1e2
 +    }
 +}
 +
-+/* 20-3F: constant and short-count forms. Returns 0 if not known. */
-+static int
++/* 20-3F: constant and short-count forms. */
++static void
 +op_immediate(dcp_t *dcp, uint16_t op)
 +{
 +    const int row    = (op >> 10) & 7;
@@ -1234,12 +1298,12 @@ index 000000000..af376e1e2
 +    uint32_t  val;
 +
 +    if (column == 1) {
-+        op_multiply(dcp, row, r, dcp->r[n]);
-+        return 1;
++        op_multiply(dcp, row, r, n);
++        return;
 +    }
 +    if (column != 0) {
 +        op_column(dcp, column, row, r, n);
-+        return 1;
++        return;
 +    }
 +
 +    switch (n) {
@@ -1264,16 +1328,18 @@ index 000000000..af376e1e2
 +            if (row < 5)
 +                op_column(dcp, 0, row, r, val);
 +            break;
++        case 5: /* CARD: in every row; what it is for is not known */
++            dcp->r[r] = 0xffffffff;
++            break;
 +        case 6:
 +            op_column(dcp, 2, row, r, fetch(dcp) >> 4);
 +            break;
 +        case 7:
 +            op_column(dcp, 3, row, r, fetch(dcp) >> 4);
 +            break;
-+        default:
-+            return 0;
++        default: /* CARD: no effect */
++            break;
 +    }
-+    return 1;
 +}
 +
 +/* 40-5F: register-register. */
@@ -1309,20 +1375,45 @@ index 000000000..af376e1e2
 +}
 +
 +/* Accesses stay within one aligned longword and halfword. A longword at an
-+   address ending in 2 transfers only one halfword; on a load the other half
-+   reads as the upper half of the address. Measured on local memory; the
-+   program relies on the same for halfwords in PC memory. */
++   address ending in 2 transfers only one halfword, over the lower half of the
++   bus; on a load the upper half is then what the last transfer left there.
++   CARD, on local memory; the program relies on the same for halfwords in PC
++   memory. dcp->upper follows the upper half of the bus. */
++static void
++upper_loaded(dcp_t *dcp, uint32_t addr, uint32_t val, int size)
++{
++    if (addr & 2)
++        return;
++    if (size == 4)
++        dcp->upper = val >> 16;
++    else if (size == 2)
++        dcp->upper = val;
++    else if (addr & 0x80000000) /* PC memory: no second access just for this */
++        dcp->upper = val * 0x101;
++    else
++        dcp->upper = dcp->bus.read(dcp->bus.priv, addr & ~3u, 2);
++}
++
++static void
++upper_stored(dcp_t *dcp, uint32_t addr, uint32_t val, int size)
++{
++    if (!(addr & 2))
++        dcp->upper = (size == 4) ? (val >> 16) : ((size == 2) ? (val & 0xffff) : ((val & 0xff) * 0x101));
++}
++
 +static uint32_t
 +load(dcp_t *dcp, uint32_t addr, int size)
 +{
++    uint32_t val;
++
 +    wait_for_store(dcp);
 +    dcp->clock += (size == 4) ? 2 : 1; /* CARD: 3 cycles, or 2 up to a halfword */
 +
-+    if (size == 1)
-+        return dcp->bus.read(dcp->bus.priv, addr, size);
 +    if ((size == 4) && (addr & 2))
-+        return (addr & 0xffff0000) | dcp->bus.read(dcp->bus.priv, addr & ~1u, 2);
-+    return dcp->bus.read(dcp->bus.priv, addr & ~(uint32_t) (size - 1), size);
++        return (dcp->upper << 16) | dcp->bus.read(dcp->bus.priv, addr & ~1u, 2);
++    val = dcp->bus.read(dcp->bus.priv, addr & ~(uint32_t) (size - 1), size);
++    upper_loaded(dcp, addr, val, size);
++    return val;
 +}
 +
 +static void
@@ -1332,6 +1423,7 @@ index 000000000..af376e1e2
 +       has to wait for it. */
 +    wait_for_store(dcp);
 +    dcp->store_done = dcp->clock + ((size == 4) ? 3 : 2);
++    upper_stored(dcp, addr, val, size);
 +
 +    if (size == 1)
 +        dcp->bus.write(dcp->bus.priv, addr, val, size);
@@ -1384,8 +1476,11 @@ index 000000000..af376e1e2
 +    }
 +
 +    if ((form < 6) && (form & 1)) {
-+        val = data;
-+        store(dcp, addr, val, size);
++        store(dcp, addr, data, size);
++        if (size == 1) /* CARD: the conditions follow the part that is stored */
++            val = (uint32_t) (int8_t) data;
++        else
++            val = (size == 2) ? (uint32_t) (int16_t) data : data;
 +    } else {
 +        val = load(dcp, addr, size);
 +        if (form >= 6)
@@ -1401,8 +1496,8 @@ index 000000000..af376e1e2
 +    dcp->gt    = !dcp->lt;
 +}
 +
-+/* A0-AB: 1010 i01c cccc 0ttt, conditional jump, call and return. */
-+static int
++/* A2, A3, AA, AB: 1010 i01c cccc 0ttt, conditional jump, call and return. */
++static void
 +op_sequencer(dcp_t *dcp, uint16_t op)
 +{
 +    const int cond  = ((op >> 4) & 15) | ((op >> 4) & 16);
@@ -1426,9 +1521,9 @@ index 000000000..af376e1e2
 +                if ((op & 15) == 5) /* return from interrupt */
 +                    dcp->flags |= DCP_FLAG_IE;
 +            }
-+            return 1;
-+        default:
-+            return 0;
++            return;
++        default: /* CARD: no effect */
++            return;
 +    }
 +
 +    if (taken) {
@@ -1436,12 +1531,10 @@ index 000000000..af376e1e2
 +            push(dcp, dcp->pc);
 +        dcp->pc = target;
 +    }
-+    return 1;
 +}
 +
-+/* One instruction whose first word has been fetched. Returns 0 if the opcode
-+   is not known. */
-+static int
++/* One instruction whose first word has been fetched. */
++static void
 +execute(dcp_t *dcp, uint16_t op)
 +{
 +    const int r = op & 15;
@@ -1452,19 +1545,20 @@ index 000000000..af376e1e2
 +        case 0x1:
 +            /* A signed 6-bit constant; the row is in bits 10-12. */
 +            op_arithmetic(dcp, op >> 10, r, sext((op >> 4) & 63, 6));
-+            return 1;
++            return;
 +        case 0x2:
 +        case 0x3:
-+            return op_immediate(dcp, op);
++            op_immediate(dcp, op);
++            return;
 +        case 0x4:
 +        case 0x5:
 +            op_register(dcp, op);
-+            return 1;
++            return;
 +        case 0x6:
 +        case 0x7:
 +        case 0x8:
 +            op_memory(dcp, op);
-+            return 1;
++            return;
 +        case 0x9:
 +            if (op & 0x0800)
 +                io_write(dcp, (op >> 4) & 127, dcp->r[r]);
@@ -1472,13 +1566,22 @@ index 000000000..af376e1e2
 +                dcp->r[r] = io_read(dcp, (op >> 4) & 127);
 +            if (!(op & 0x0800)) {
 +                set_result(dcp, dcp->r[r]);
++                /* CARD: if the program had to wait for a product or quotient,
++                   conditions 0, 5 and 6 are those of the operation: whether it
++                   did not fit, and whether the signs of its operands differ
++                   (also if it is unsigned), allowing for overflow as usual. */
++                if ((((op >> 4) & 126) == DCP_IO_RH) && ((int32_t) (dcp->unit_done - dcp->clock) > 0)) {
++                    dcp->overflow = dcp->unit_overflow;
++                    dcp->lt       = dcp->unit_lt ^ dcp->unit_overflow;
++                    dcp->gt       = !dcp->lt;
++                }
 +                dcp->clock++; /* CARD: reading takes 2 cycles, writing 1 */
 +            }
-+            return 1;
++            return;
 +        case 0xa:
 +            if ((op & 0xf600) == 0xa200)
-+                return op_sequencer(dcp, op);
-+            if ((op & 0xf400) == 0xa400) {
++                op_sequencer(dcp, op);
++            else if ((op & 0xf400) == 0xa400) {
 +                /* A6: call the address in a register. A4: jump to it, as bit 9
 +                   is what makes the difference (an inference, not measured; only
 +                   the later drivers use it). */
@@ -1487,32 +1590,29 @@ index 000000000..af376e1e2
 +                        push(dcp, dcp->pc);
 +                    dcp->pc = dcp->r[r];
 +                }
-+                return 1;
-+            }
-+            if ((op >> 8) == 0xa0) {
-+                /* Loop like BF, but the next instruction is executed first
-+                   either way. */
-+                const uint32_t target = dcp->pc + (sext(op & 0xff, 8) << 1);
-+                const int      again  = (dcp->loop != 0);
-+
++            } else {
++                /* A0: loop like BF, but the next instruction is executed first
++                   either way. CARD: A1, A8 and A9 do the same. */
++                if (dcp->loop != 0) {
++                    dcp->delay    = 2; /* this instruction and the next */
++                    dcp->delay_pc = dcp->pc + (sext(op & 0xff, 8) << 1);
++                }
 +                dcp->loop = (dcp->loop - 1) & 0xffff;
-+                if (!execute(dcp, fetch(dcp)))
-+                    return 0;
-+                if (again)
-+                    dcp->pc = target;
-+                return 1;
 +            }
-+            return 0;
++            return;
 +        case 0xb:
-+            if ((op >> 8) != 0xbf)
-+                return 0;
++            /* 1011 iccc dddddddd: loop unless a condition holds. BF, whose
++               condition never does, is the ordinary loop. CARD: the counter
++               stays as it is when the condition ends the loop. */
++            if (condition(dcp, (op >> 8) & 7) ^ ((op >> 11) & 1))
++                return;
 +            /* Ends when the counter was 0: n - 1 is loaded for n passes. */
 +            if (dcp->loop != 0) {
 +                dcp->pc += sext(op & 0xff, 8) << 1;
 +                dcp->clock++; /* DCP: a taken branch costs one more */
 +            }
 +            dcp->loop = (dcp->loop - 1) & 0xffff;
-+            return 1;
++            return;
 +        default: /* 11ic cccc dddddddd */
 +            q = op & 0xff;
 +            q = (q == 0) ? sext(fetch(dcp), 16) : sext(q, 8);
@@ -1520,7 +1620,7 @@ index 000000000..af376e1e2
 +                dcp->pc += q << 1;
 +                dcp->clock++;
 +            }
-+            return 1;
++            return;
 +    }
 +}
 +
@@ -1531,8 +1631,19 @@ index 000000000..af376e1e2
 +
 +    memset(dcp, 0, sizeof(dcp_t));
 +    dcp->bus   = bus;
-+    dcp->flags = DCP_FLAG_WATCH_OWN; /* CARD */
++    dcp->flags = DCP_FLAG_READY; /* CARD */
 +    set_result(dcp, 0);
++}
++
++/* Whether the host still has to acknowledge the last request (DCP_IO_HOST). */
++void
++dcp_host_busy(dcp_t *dcp, int busy)
++{
++    dcp->host_busy = busy;
++    if (busy)
++        dcp->flags &= ~DCP_FLAG_READY;
++    else
++        dcp->flags |= DCP_FLAG_READY;
 +}
 +
 +void
@@ -1547,32 +1658,35 @@ index 000000000..af376e1e2
 +    const uint32_t start = dcp->clock;
 +
 +    while (((int) (dcp->clock - start) < count) && (dcp->stop == DCP_RUNNING)) {
-+        const uint32_t pc     = dcp->pc;
-+        const uint32_t wanted = DCP_FLAG_IE | DCP_FLAG_ATTN | DCP_FLAG_ATTN_MASK;
-+
 +        /* DCP: taken between instructions; the address is pushed,
-+           interrupts are disabled and there is one vector, at 6. */
-+        if ((dcp->flags & wanted) == wanted) {
++           interrupts are disabled and there is one vector, at 6. CARD: each of
++           the three sources has a flag that enables it, the next higher one. */
++        if ((dcp->flags & DCP_FLAG_IE) && !dcp->delay && (dcp->flags & (dcp->flags >> 1) & (DCP_FLAG_READY | DCP_FLAG_WATCH | DCP_FLAG_ATTN))) {
 +            push(dcp, dcp->pc);
 +            dcp->flags &= ~DCP_FLAG_IE;
 +            dcp->pc = 6;
 +            continue;
 +        }
 +
-+        if (!execute(dcp, fetch(dcp))) {
-+            dcp->pc   = pc;
-+            dcp->stop = DCP_STOP_UNKNOWN;
-+            break;
-+        }
++        execute(dcp, fetch(dcp));
++        if (dcp->delay && (--dcp->delay == 0))
++            dcp->pc = dcp->delay_pc;
++
++        /* CARD: a program that clears flag 17 itself reads it as 0 only for the
++           next instructions. */
++        if (dcp->flags & DCP_FLAG_READY)
++            dcp->ready = 0;
++        else if (!dcp->host_busy && (++dcp->ready > 2))
++            dcp->flags |= DCP_FLAG_READY;
 +    }
 +    return (int) (dcp->clock - start);
 +}
 diff --git a/src/video/vid_ibm_ia.c b/src/video/vid_ibm_ia.c
 new file mode 100644
-index 000000000..92f8b9646
+index 000000000..34973a909
 --- /dev/null
 +++ b/src/video/vid_ibm_ia.c
-@@ -0,0 +1,654 @@
+@@ -0,0 +1,667 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -1631,7 +1745,8 @@ index 000000000..92f8b9646
 + *
 + *          WHERE THE KNOWLEDGE COMES FROM
 + *
-+ *          IBM never published how this card is programmed. What is here was
++ *          IBM published two Technical References for this card (S15F-2162
++ *          and S71G-3708), but no copy of either was found. What is here was
 + *          worked out from what IBM's driver and card program do, and then
 + *          measured on a real card. Comments name the source:
 + *
@@ -2004,7 +2119,19 @@ index 000000000..92f8b9646
 +    mca_feedback_set();
 +    if (ia_host_window_is_rom(&dev->host))
 +        cycles -= ISA_CYCLES(IA_ROM_WAIT);
-+    return ia_host_window_read(&dev->host, addr & ((IA_WINDOW_SIZE * 2) - 1));
++    return ia_host_window_readb(&dev->host, addr & ((IA_WINDOW_SIZE * 2) - 1));
++}
++
++static uint16_t
++ibm_ia_window_readw(uint32_t addr, void *priv)
++{
++    const ibm_ia_t *dev = (ibm_ia_t *) priv;
++
++    mca_feedback_set();
++    if (ia_host_window_is_rom(&dev->host))
++        cycles -= ISA_CYCLES(IA_ROM_WAIT);
++    addr &= (IA_WINDOW_SIZE * 2) - 1;
++    return ia_host_window_read(&dev->host, addr) | (ia_host_window_read(&dev->host, addr + 1) << 8);
 +}
 +
 +static void
@@ -2121,7 +2248,7 @@ index 000000000..92f8b9646
 +    /* The card program loads only the green palette for these. */
 +    dev->host.monitor_mono = (dev->host.monitor_id == 5) || (dev->host.monitor_id == 7);
 +
-+    mem_mapping_add(&dev->window, 0, 0, ibm_ia_window_readb, NULL, NULL,
++    mem_mapping_add(&dev->window, 0, 0, ibm_ia_window_readb, ibm_ia_window_readw, NULL,
 +                    ibm_ia_window_writeb, ibm_ia_window_writew, NULL, NULL, MEM_MAPPING_EXTERNAL, dev);
 +    mem_mapping_disable(&dev->window);
 +    mem_mapping_add(&dev->rom, 0, 0, ibm_ia_rom_readb, NULL, NULL,
@@ -2229,10 +2356,10 @@ index 000000000..92f8b9646
 +}
 diff --git a/src/video/vid_ibm_ia_host.c b/src/video/vid_ibm_ia_host.c
 new file mode 100644
-index 000000000..4b8a52fba
+index 000000000..4ea8ddc8d
 --- /dev/null
 +++ b/src/video/vid_ibm_ia_host.c
-@@ -0,0 +1,978 @@
+@@ -0,0 +1,1027 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -2309,13 +2436,14 @@ index 000000000..4b8a52fba
 +    return addr;
 +}
 +
-+/* Data memory. Bit 31 of the address selects the PC's memory. A missing bank
-+   of card memory reads as FFh. */
++/* Data memory. Bit 31 of the address selects the PC's memory. Nothing answers
++   in a missing bank of card memory. CARD: the processor then reads what crossed
++   the memory's 16 data lines last. The PC reads FFh. */
 +static uint32_t
 +ia_dcp_read(void *priv, uint32_t addr, int size)
 +{
-+    const ia_host_t *ia  = (ia_host_t *) priv;
-+    uint32_t         val = 0;
++    ia_host_t *ia  = (ia_host_t *) priv;
++    uint32_t   val = 0;
 +
 +    for (int i = 0; i < size; i++) {
 +        const uint32_t a = ia_swizzle(addr + i);
@@ -2326,8 +2454,12 @@ index 000000000..4b8a52fba
 +                b = ia->mca_read(ia->mca_priv, a & 0xffffff);
 +        } else if (ia->local_banks & (1 << ((a & (IA_LOCAL_SIZE - 1)) / IA_BANK_SIZE)))
 +            b = ia->local[a & (IA_LOCAL_SIZE - 1)];
++        else
++            b = (addr + i) & 1 ? ia->local_last : (ia->local_last >> 8);
 +        val = (val << 8) | b;
 +    }
++    if (!(addr & 0x80000000))
++        ia->local_last = (size == 1) ? (val * 0x101) : val;
 +    return val;
 +}
 +
@@ -2346,6 +2478,8 @@ index 000000000..4b8a52fba
 +        } else if (ia->local_banks & (1 << ((a & (IA_LOCAL_SIZE - 1)) / IA_BANK_SIZE)))
 +            ia->local[a & (IA_LOCAL_SIZE - 1)] = b;
 +    }
++    if (!(addr & 0x80000000))
++        ia->local_last = (size == 1) ? ((val & 0xff) * 0x101) : val;
 +}
 +
 +/* Monitor ID pins 0-2 are bits 5-7 and pin 3 is bit 4. */
@@ -2516,20 +2650,18 @@ index 000000000..4b8a52fba
 +    }
 +}
 +
-+/* DS chip status. The low bits are the index, bits 11 to 14 say where the
++/* DS chip status. The low bits are the index, bits 11 to 15 say where the
 +   picture has got to.
 +
-+   CARD: 1024 samples in each of two modes show bit 14 (horizontal blanking) and
-+   bit 11 (horizontal sync) for as long and as often as registers 0 to 3 say.
-+   IBM's program waits for bit 13 (vertical blanking). Bit 12 is taken to be
-+   vertical sync, as registers 4 to 7 are for lines what 0 to 3 are for pixels:
-+   the later drivers (version 2.10) wait for something of the kind, and get no
-+   further if none of the bits but 13 ever changes. A sync pulse ends where the
-+   low bits of the position are equal to those of register 3 or 7.
++   CARD: 11 horizontal sync, 12 vertical sync, 13 vertical blanking, 14
++   horizontal blanking, for as long and as often as DS registers 0 to 7 say.
++   A sync pulse ends where the low bits of the position are equal to those of
++   register 3 or 7. Bit 15 changes at the end of each vertical blanking, in
++   every mode; if interlaced, it says which field is shown.
 +
 +   Not emulated: bit 9, which was set around the end of every other line at 1024
-+   pixels and all the time at 1600, and bit 15, which only changed while no
-+   mode was set. */
++   pixels and now and then in other modes, and what all of them do before a mode
++   has been set. */
 +static int
 +in_sync(uint32_t pos, uint32_t start, uint32_t end, uint32_t mask)
 +{
@@ -2543,12 +2675,15 @@ index 000000000..4b8a52fba
 +{
 +    const uint32_t columns = (ia->ds_reg[IA_DS_ALL_COLUMNS] & 0xfff) + 1;
 +    const uint32_t lines   = (ia->ds_reg[IA_DS_ALL_LINES] & 0xfff) + 1;
-+    const uint64_t pixels  = (uint64_t) ia->frame_pos * columns * lines / ia->frame_cycles;
++    const uint32_t pos     = ia->frame_pos + (ia->running ? (ia->dcp.clock - ia->slice_start) : 0);
++    const uint64_t pixels  = (uint64_t) (pos % ia->frame_cycles) * columns * lines / ia->frame_cycles;
 +    const uint32_t column  = (uint32_t) (pixels % columns);
 +    const uint32_t line    = (uint32_t) (pixels / columns);
 +    uint16_t       val     = index & 0x3f;
 +
-+    if (ia->frame_pos >= ia->frame_active)
++    if ((ia->frame_count + (pos >= ia->frame_cycles)) & 1)
++        val |= IA_DS_STATUS_FIELD;
++    if ((pos % ia->frame_cycles) >= ia->frame_active)
 +        val |= IA_DS_STATUS_BLANK;
 +    if (column > (ia->ds_reg[IA_DS_WIDTH] & 0xfff))
 +        val |= IA_DS_STATUS_HBLANK;
@@ -2695,8 +2830,10 @@ index 000000000..4b8a52fba
 +        case IA_IO_SPD_DATA:
 +            return spd_read(ia, ia->dcp_io[IA_IO_SPD_INDEX] & 0xff);
 +        case IA_IO_DS_DATA:
++            ia->dcp.clock++;
 +            return ds_read(ia, &ia->ds_index);
 +        case IA_IO_DS_INDEX:
++            ia->dcp.clock++; /* CARD: one cycle more than others */
 +            return ds_status(ia, ia->ds_index);
 +        case IA_PIX_DST: /* CARD: 48-4B read the destination pointer, 4C-4F the source */
 +        case 0x49:
@@ -2736,9 +2873,10 @@ index 000000000..4b8a52fba
 +        ds_write(ia, &ia->ds_index, val);
 +    else if (reg == IA_IO_SPD_DATA)
 +        spd_write(ia, ia->dcp_io[IA_IO_SPD_INDEX] & 0xff, val);
-+    if (reg == DCP_IO_HOST)
++    if (reg == DCP_IO_HOST) {
 +        ia_host_raise(ia, IA_STATUS_DCP);
-+    else if (reg >= 0x60)
++        dcp_host_busy(&ia->dcp, 1);
++    } else if (reg >= 0x60)
 +        ia->drawing_done = ia->dcp.clock + ia_pixel_command(ia, reg, val);
 +}
 +
@@ -2794,6 +2932,7 @@ index 000000000..4b8a52fba
 +    ia->code        = calloc(1, IA_CODE_SIZE);
 +    ia->local       = calloc(1, IA_LOCAL_SIZE);
 +    ia->local_banks = local_banks;
++    ia->run_size    = IA_PIXEL_RUN;
 +    ia->pos_id      = (local_banks & 0x80) ? IA_POS_ID_DRAM : IA_POS_ID_BASE;
 +    if ((ia->code == NULL) || (ia->local == NULL)) {
 +        ia_host_close(ia);
@@ -2831,6 +2970,9 @@ index 000000000..4b8a52fba
 +    ia->capture_wanted = 0;
 +    ia->vga_cycles     = 0;
 +    ia->drawing_done   = 0;
++    ia->drawing_stuck  = 0;
++    ia->run_first      = 0;
++    ia->run_size       = IA_PIXEL_RUN;
 +    dcp_reset(&ia->dcp);
 +    update_frame_length(ia);
 +}
@@ -2869,31 +3011,36 @@ index 000000000..4b8a52fba
 +    return 0x0d00 + (((ia->pos[3] & 0x03) + 1) << 12);
 +}
 +
-+/* ADF: POS[1] bits 3-6 select an 8 KB block at C0000h + n * 2000h. DRV
-+   (2F19h-2F2Ah): the 4 KB window is the upper half of the block. The lower
-+   half is left to the BIOS ROM.
++/* ADF: POS[1] bits 3-6 select an 8 KB block at C0000h + n * 2000h. */
++static uint32_t
++ia_window_block(const ia_host_t *ia)
++{
++    return 0xc0000 + ((uint32_t) ((ia->pos[3] >> 3) & 0x0f) << 13);
++}
 +
-+   IBM's later drivers (version 2.10, for DOS and Windows) use the whole block:
-+   they set the first register to the lower half and the second to the upper,
-+   move the page register on by two at a time and write 8 KB for each. So the
-+   window then covers the ROM. What other values of the two registers do is not
-+   known; here they leave the window in the upper half. */
++/* Whether the window covers a half of the block, 0 or 1. CARD: it covers the
++   4 KB pages of the PC from the first register up to and including the second.
++   Elsewhere the lower half shows the BIOS ROM. DRV: older software only uses
++   the upper half (2F19h-2F2Ah), drivers from version 2.10 on the whole block. */
++static int
++ia_window_covers(const ia_host_t *ia, int half)
++{
++    const uint32_t page = (ia_window_block(ia) / IA_WINDOW_SIZE) + half;
++
++    return (page >= ia->regs[IA_REG_WINDOW0 / 2]) && (page <= ia->regs[IA_REG_WINDOW1 / 2]);
++}
++
++/* The part of the block that is not always ROM. */
 +uint32_t
 +ia_host_window_base(const ia_host_t *ia)
 +{
-+    const uint32_t block = 0xc0000 + ((uint32_t) ((ia->pos[3] >> 3) & 0x0f) << 13);
-+
-+    return (ia_host_window_size(ia) > IA_WINDOW_SIZE) ? block : (block + IA_WINDOW_SIZE);
++    return ia_window_block(ia) + (ia_window_covers(ia, 0) ? 0 : IA_WINDOW_SIZE);
 +}
 +
 +uint32_t
 +ia_host_window_size(const ia_host_t *ia)
 +{
-+    const uint16_t lower = 0xc0 + (((ia->pos[3] >> 3) & 0x0f) << 1);
-+
-+    if ((ia->regs[IA_REG_WINDOW0 / 2] == lower) && (ia->regs[IA_REG_WINDOW1 / 2] == (lower + 1)))
-+        return IA_WINDOW_SIZE * 2;
-+    return IA_WINDOW_SIZE;
++    return ia_window_covers(ia, 0) ? (IA_WINDOW_SIZE * 2) : IA_WINDOW_SIZE;
 +}
 +
 +void
@@ -2902,32 +3049,32 @@ index 000000000..4b8a52fba
 +    ia->regs[IA_REG_STATUS / 2] |= bits;
 +}
 +
++/* The PC's status register. Bit 2 is not a latch: it is there while the
++   processor's flags 19 and 17 are both set, and only if it is enabled. */
++static uint16_t
++host_status(const ia_host_t *ia)
++{
++    const uint32_t both = DCP_FLAG_WATCH | DCP_FLAG_READY;
++    uint16_t       val  = ia->regs[IA_REG_STATUS / 2];
++
++    if (((ia->dcp.flags & both) == both) && (ia->regs[IA_REG_ENABLE / 2] & IA_STATUS_WATCH))
++        val |= IA_STATUS_WATCH;
++    return val;
++}
++
 +int
 +ia_host_irq(const ia_host_t *ia)
 +{
-+    return !!(ia->regs[IA_REG_STATUS / 2] & ia->regs[IA_REG_ENABLE / 2]);
++    return !!(host_status(ia) & ia->regs[IA_REG_ENABLE / 2]);
 +}
 +
 +/* The card follows what the PC writes to the palette of the system board VGA.
 +
 +   The program stores the first and last port to watch, 3C8h and 3C9h, in
-+   registers 05h and 06h and 2 in 07h. A write to one of them sets flag 19. If
-+   flag 17 is 0, this also sets bit 2 of the PC's status register, which can
-+   interrupt the PC. The driver then reads the palette and hands it to the
-+   program. Clearing the status bit clears the flag.
-+
-+   All of this was worked out from what version 2.10 of IBM's driver writes to
-+   the card: it enables this interrupt alone, and its program shows no VGA
-+   picture until the palette has arrived. It has not been measured, except that
-+   (CARD) the flag stays clear, whatever the PC does with the VGA, while
-+   registers 05h to 07h are empty. What else flag 17 does is not known. */
-+static void
-+report_watch(ia_host_t *ia)
-+{
-+    if ((ia->dcp.flags & (DCP_FLAG_WATCH | DCP_FLAG_WATCH_OWN)) == DCP_FLAG_WATCH)
-+        ia_host_raise(ia, IA_STATUS_WATCH);
-+}
-+
++   registers 05h and 06h and 2 in 07h. CARD: an access to one of them sets flag
++   19 of the processor, which can interrupt it. Nothing else happens: the flag
++   stays until the program clears it, and the PC only hears of it from the
++   program. The flag stays clear while registers 05h to 07h are empty. */
 +void
 +ia_host_watch(ia_host_t *ia, uint16_t port)
 +{
@@ -2936,7 +3083,6 @@ index 000000000..4b8a52fba
 +    if ((port < (ia->dcp_io[IA_IO_WATCH_FIRST] & 0xffff)) || (port > (ia->dcp_io[IA_IO_WATCH_LAST] & 0xffff)))
 +        return;
 +    ia->dcp.flags |= DCP_FLAG_WATCH;
-+    report_watch(ia);
 +}
 +
 +/* Let the display go on. */
@@ -2962,14 +3108,15 @@ index 000000000..4b8a52fba
 +{
 +    /* The last instruction usually goes past the end: that counts next time. */
 +    count -= ia->ahead;
++    ia->slice_start = ia->dcp.clock;
 +    while (count > 0) {
 +        const int slice = (count > 64) ? 64 : count;
 +        const int ran   = ia->running ? dcp_run(&ia->dcp, slice) : 0;
 +        const int done  = (ran > 0) ? ran : slice;
 +
 +        count -= done;
-+        report_watch(ia);
 +        ia_advance_frame(ia, done);
++        ia->slice_start = ia->dcp.clock;
 +        if (ran <= 0) /* time passes for the VGA all the same */
 +            ia->vga_cycles -= done;
 +        vga_finish_capture(ia, 0);
@@ -2986,6 +3133,8 @@ index 000000000..4b8a52fba
 +        case IA_REG_CONTROL:
 +            /* CARD: 8 while the processor runs, 0 once it has halted. */
 +            return ia->running ? IA_CONTROL_RUN : 0;
++        case IA_REG_STATUS:
++            return host_status(ia);
 +        case IA_REG_DATA:
 +            return ds_read(ia, &ia->ds_host_index);
 +        case IA_REG_INDEX:
@@ -3009,13 +3158,18 @@ index 000000000..4b8a52fba
 +            /* DCP: only the host can clear the processor's interrupt. DRV
 +               clears it by writing 1 (0533h, 2E43h). */
 +            ia->regs[offset / 2] &= ~val;
-+            if (val & IA_STATUS_WATCH)
-+                ia->dcp.flags &= ~DCP_FLAG_WATCH;
++            if (val & IA_STATUS_DCP)
++                dcp_host_busy(&ia->dcp, 0);
 +            return;
 +        case IA_REG_RESET:
 +            /* CARD: a program loaded over a halted one starts at address 0
 +               only after this bit has been set and cleared. */
 +            if (val & 1) {
++                /* CARD: a hanging drawing command keeps the card's memory from
++                   the PC even after a reset. It is over after the reset that
++                   comes with loading the next program. */
++                if (ia->drawing_stuck)
++                    ia->drawing_stuck--;
 +                ia->running        = 0;
 +                ia->capture_wanted = 0;
 +                ia->vga_cycles     = 0;
@@ -3054,6 +3208,7 @@ index 000000000..4b8a52fba
 +static uint8_t *
 +ia_window_ptr(const ia_host_t *ia, uint32_t offset)
 +{
++    /* The page register belongs to the first 4 KB that the window covers. */
 +    uint32_t addr = ((uint32_t) ia->regs[IA_REG_PAGE / 2] * IA_WINDOW_SIZE) + (offset & (ia_host_window_size(ia) - 1));
 +
 +    /* DRV: 61h is written before 16-bit values, which then read the same on
@@ -3080,7 +3235,7 @@ index 000000000..4b8a52fba
 +int
 +ia_host_window_is_rom(const ia_host_t *ia)
 +{
-+    return !(ia->regs[IA_REG_MODE / 2] & IA_MODE_NOT_ROM);
++    return !(ia->regs[IA_REG_MODE / 2] & (IA_MODE_LOCAL | IA_MODE_CODE | IA_MODE_NO_ROM));
 +}
 +
 +/* For the PC, whose own pixels start in the low bits, the pixels of a byte can
@@ -3099,27 +3254,52 @@ index 000000000..4b8a52fba
 +    return val;
 +}
 +
++/* CARD: the modes without a memory leave the ROM visible in the whole block. */
++static int
++ia_window_shows_memory(const ia_host_t *ia, uint32_t offset)
++{
++    return (ia->regs[IA_REG_MODE / 2] & (IA_MODE_LOCAL | IA_MODE_CODE)) && ia_window_covers(ia, !!(offset & IA_WINDOW_SIZE));
++}
++
++/* One byte of a 16-bit access. */
 +uint8_t
 +ia_host_window_read(const ia_host_t *ia, uint32_t offset)
 +{
 +    const uint8_t *p;
 +
-+    if (ia_host_window_is_rom(ia)) {
-+        /* CARD: the value after the last bank shows the first one again. */
-+        uint32_t bank = ((ia->regs[IA_REG_MODE / 2] >> IA_MODE_BANK_SHIFT) + 1) & 3;
++    if (!ia_window_shows_memory(ia, offset)) {
++        const uint16_t mode = ia->regs[IA_REG_MODE / 2];
++        uint32_t       bank = 0; /* the lower half shows the first bank */
 +
-+        if ((ia_host_window_size(ia) > IA_WINDOW_SIZE) && !(offset & IA_WINDOW_SIZE))
-+            bank = 0; /* the lower half shows the first bank as always */
-+
++        if (offset & IA_WINDOW_SIZE) {
++            if (mode & IA_MODE_NO_ROM)
++                return 0xff;
++            /* CARD: the value after the last bank shows the first one again. */
++            bank = ((mode >> IA_MODE_BANK_SHIFT) + 1) & 3;
++        }
 +        return ia->rom[(bank * IA_WINDOW_SIZE) + (offset & (IA_WINDOW_SIZE - 1))];
 +    }
-+    if (!(ia->regs[IA_REG_MODE / 2] & (IA_MODE_LOCAL | IA_MODE_CODE)))
-+        return 0xff;
++
++    /* CARD: after a drawing command that hangs (see ia_pixel_command()). */
++    if (ia->drawing_stuck && !(ia->regs[IA_REG_MODE / 2] & IA_MODE_CODE))
++        return 0x00;
 +
 +    p = ia_window_ptr(ia, offset);
 +    if (p == NULL)
 +        return 0xff;
-+    return (ia->regs[IA_REG_MODE / 2] & IA_MODE_CODE) ? *p : ia_window_reorder(ia, *p);
++    return ia_window_reorder(ia, *p);
++}
++
++/* CARD: a single byte of instruction RAM is found where it is with mode bit 5,
++   whether that is set or not. */
++uint8_t
++ia_host_window_readb(const ia_host_t *ia, uint32_t offset)
++{
++    const uint16_t mode = ia->regs[IA_REG_MODE / 2];
++
++    if ((mode & IA_MODE_CODE) && !(mode & IA_MODE_HALFWORDS) && ia_window_shows_memory(ia, offset))
++        offset ^= 1;
++    return ia_host_window_read(ia, offset);
 +}
 +
 +/* CARD: a single byte written to instruction RAM lands in both halves of the
@@ -3133,7 +3313,7 @@ index 000000000..4b8a52fba
 +        ia_host_window_writew(ia, offset & ~1u, val | (val << 8));
 +        return;
 +    }
-+    if (!(ia->regs[IA_REG_MODE / 2] & IA_MODE_LOCAL))
++    if (!ia_window_shows_memory(ia, offset))
 +        return;
 +    p = ia_window_ptr(ia, offset);
 +    if (p != NULL)
@@ -3143,19 +3323,15 @@ index 000000000..4b8a52fba
 +void
 +ia_host_window_writew(ia_host_t *ia, uint32_t offset, uint16_t val)
 +{
-+    uint8_t *p;
-+
 +    if (!(ia->regs[IA_REG_MODE / 2] & IA_MODE_CODE)) {
 +        ia_host_window_write(ia, offset, val & 0xff);
 +        ia_host_window_write(ia, offset + 1, val >> 8);
 +        return;
 +    }
-+    p = ia_window_ptr(ia, offset);
-+    if (p != NULL)
-+        *p = val & 0xff;
-+    p = ia_window_ptr(ia, offset + 1);
-+    if (p != NULL)
-+        *p = val >> 8;
++    if (!ia_window_shows_memory(ia, offset))
++        return;
++    *ia_window_ptr(ia, offset)     = ia_window_reorder(ia, val & 0xff);
++    *ia_window_ptr(ia, offset + 1) = ia_window_reorder(ia, val >> 8);
 +}
 +
 +int
@@ -3213,10 +3389,10 @@ index 000000000..4b8a52fba
 +}
 diff --git a/src/video/vid_ibm_ia_pixel.c b/src/video/vid_ibm_ia_pixel.c
 new file mode 100644
-index 000000000..bca3bf980
+index 000000000..be89e8c0f
 --- /dev/null
 +++ b/src/video/vid_ibm_ia_pixel.c
-@@ -0,0 +1,425 @@
+@@ -0,0 +1,492 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -3380,12 +3556,20 @@ index 000000000..bca3bf980
 +
 +/* Combine one pixel with the destination and store it. Nothing here moves the
 +   pointers. The color is given as a whole byte of pixels, from which the one
-+   at the destination's position is taken; so is the plane mask. */
++   at the destination's position is taken; so is the plane mask.
++
++   CARD: there is no arithmetic on 1-bit values. At 1 bit per pixel the card
++   calculates and compares with pairs of pixels as if they were one of 2 bits,
++   and then stores only the bit of the pixel. The pair is as it was before the
++   command, also if its other half has just been drawn: ia->pair_old holds the
++   byte that the last pixel was in. */
 +static void
 +put_pixel(ia_host_t *ia, uint32_t color, uint32_t function)
 +{
 +    int      bpp;
 +    int      pos;
++    int      old;
++    uint32_t written;
 +    uint8_t *p;
 +    uint32_t max;
 +    uint32_t planes;
@@ -3401,31 +3585,79 @@ index 000000000..bca3bf980
 +    if (p == NULL)
 +        return;
 +
++    old     = *p;
++    written = (1u << bpp) - 1; /* the bits to store */
++    if (bpp == 1) {
++        if (p == ia->pair_byte)
++            old = ia->pair_old;
++        ia->pair_byte = p;
++        ia->pair_old  = (uint8_t) old;
++        written <<= pos & 1;
++        pos &= ~1;
++        bpp = 2;
++    }
++
 +    max    = (1u << bpp) - 1;
 +    planes = (ia->dcp_io[IA_PIX_PLANES] >> pos) & max;
 +    s      = (color >> pos) & planes;
-+    d      = (*p >> pos) & planes;
++    d      = (old >> pos) & planes;
 +    if (!compare_allows(ia->dcp_io[IA_PIX_COMPARE_FN], d, (ia->dcp_io[IA_PIX_COMPARE] >> pos) & planes))
 +        return;
 +
 +    function &= 31;
 +    val = (function < 16) ? mix_logic(function, s, d) : mix_arithmetic(function, s, d, max, planes);
-+    *p  = (*p & ~(planes << pos)) | ((val & planes) << pos);
++    /* CARD: at 1 bit the functions that halve leave the pair's high bit 0. */
++    if ((written != max) && (function >= 16) && ((function & 7) >= 5))
++        val &= 1;
++    planes &= written;
++    *p = (*p & ~(planes << pos)) | ((val & planes) << pos);
 +}
 +
-+/* Draw in the foreground or background color. At 1 bit per pixel the choice is
-+   itself the source pixel. CARD: neither color nor the foreground mix has any
-+   effect then. DRV: a mix does work, and the program sets both registers to
-+   it, so it has to be the background mix that counts. */
++/* Draw in the foreground or background color. */
 +static void
 +draw(ia_host_t *ia, int foreground)
 +{
-+    if (PIXELS_LOG2(ia->dcp_io[IA_PIX_DST_MODE]) == 0)
-+        put_pixel(ia, foreground ? 0xff : 0x00, ia->dcp_io[IA_PIX_BG_MIX]);
-+    else if (foreground)
++    if (foreground)
 +        put_pixel(ia, ia->dcp_io[IA_PIX_FG_COLOR], ia->dcp_io[IA_PIX_FG_MIX]);
 +    else
 +        put_pixel(ia, ia->dcp_io[IA_PIX_BG_COLOR], ia->dcp_io[IA_PIX_BG_MIX]);
++}
++
++/* A byte in which every pixel has the value data. */
++static uint32_t
++repeat(uint32_t data, int bpp)
++{
++    data &= (1u << bpp) - 1;
++    for (int width = bpp; width < 8; width *= 2)
++        data |= data << width;
++    return data;
++}
++
++/* The same as repeat() for one of a run of pixels. At 1 bit per pixel the byte
++   repeats a pair: the pixel and its other half, which is the next or the last
++   one of the run. */
++static uint32_t
++repeat_pair(const ia_host_t *ia, uint32_t data, uint32_t last, uint32_t next)
++{
++    const uint32_t mode = ia->dcp_io[IA_PIX_DST_MODE];
++    const uint32_t odd  = ia->dcp_io[IA_PIX_DST] & 1; /* the low bit of a pair */
++
++    if (PIXELS_LOG2(mode) != 0)
++        return repeat(data, 1 << PIXELS_LOG2(mode));
++    if ((mode & (IA_MODE_AXIAL | IA_MODE_X_MAJOR)) != (IA_MODE_AXIAL | IA_MODE_X_MAJOR))
++        last = next = data; /* not a horizontal run */
++    if (odd ^ !!(mode & IA_MODE_X_NEG))
++        next = last;
++    return repeat(odd ? (((next & 1) << 1) | (data & 1)) : (((data & 1) << 1) | (next & 1)), 2);
++}
++
++/* Draw a given byte of pixels; the mode register still selects the mix. */
++static void
++draw_data(ia_host_t *ia, uint32_t color)
++{
++    const int foreground = !!(ia->dcp_io[IA_PIX_DST_MODE] & IA_MODE_FG);
++
++    put_pixel(ia, color, ia->dcp_io[foreground ? IA_PIX_FG_MIX : IA_PIX_BG_MIX]);
 +}
 +
 +/* For single pixels and lines the mode register makes the choice. */
@@ -3433,20 +3665,6 @@ index 000000000..bca3bf980
 +draw_selected(ia_host_t *ia)
 +{
 +    draw(ia, !!(ia->dcp_io[IA_PIX_DST_MODE] & IA_MODE_FG));
-+}
-+
-+/* Draw a given pixel value; the mode register still selects the mix. */
-+static void
-+draw_data(ia_host_t *ia, uint32_t data)
-+{
-+    const int bpp        = 1 << PIXELS_LOG2(ia->dcp_io[IA_PIX_DST_MODE]);
-+    const int foreground = !!(ia->dcp_io[IA_PIX_DST_MODE] & IA_MODE_FG);
-+
-+    /* Repeat the value to fill a byte. */
-+    data &= (1u << bpp) - 1;
-+    for (int width = bpp; width < 8; width *= 2)
-+        data |= data << width;
-+    put_pixel(ia, data, ia->dcp_io[foreground ? IA_PIX_FG_MIX : IA_PIX_BG_MIX]);
 +}
 +
 +/* Move the destination (IA_PIX_DST) or source (IA_PIX_SRC) one pixel. */
@@ -3464,22 +3682,22 @@ index 000000000..bca3bf980
 +}
 +
 +/* Move after a command for a single pixel. Its low three bits say how: 0 stays,
-+   1 and 6 move straight along the major axis, all others diagonally. Software
++   1 and 6 move as the mode register says, all others diagonally. Software
 +   uses 0 to 2 only. CARD. */
 +static void
 +step_after(ia_host_t *ia, int map, uint8_t reg)
 +{
-+    const uint32_t mode = ia->dcp_io[map + (IA_PIX_DST_MODE - IA_PIX_DST)] & ~IA_MODE_AXIAL;
++    const uint32_t mode = ia->dcp_io[map + (IA_PIX_DST_MODE - IA_PIX_DST)];
 +
 +    switch (reg & 7) {
 +        case 0:
 +            break;
 +        case 1:
 +        case 6:
-+            step(ia, map, mode | IA_MODE_AXIAL);
++            step(ia, map, mode);
 +            break;
 +        default:
-+            step(ia, map, mode);
++            step(ia, map, mode & ~IA_MODE_AXIAL);
 +            break;
 +    }
 +}
@@ -3491,8 +3709,33 @@ index 000000000..bca3bf980
 +{
 +    if (!(ia->dcp_io[IA_PIX_DST_MODE] & IA_MODE_LINE))
 +        return;
++    ia->pair_byte = NULL;
 +    draw_selected(ia);
 +    step(ia, IA_PIX_DST, (ia->dcp_io[IA_PIX_DST_MODE] & ~IA_MODE_AXIAL) | (diagonal ? 0 : IA_MODE_AXIAL));
++}
++
++/* Draw count pixels in the colors that the pattern register selects: 16 bits,
++   high bit first, repeated. CARD: the register turns around while it is used, so
++   that the next command goes on with the bit after the last one. At 1 bit per
++   pixel the bit is itself the pixel. Neither color nor the foreground mix has
++   any effect then. */
++static void
++draw_pattern(ia_host_t *ia, uint32_t count)
++{
++    const uint32_t mode    = ia->dcp_io[IA_PIX_DST_MODE];
++    uint32_t       pattern = ia->dcp_io[IA_PIX_PATTERN] & 0xffff;
++
++    for (uint32_t i = 0; i < count; i++) {
++        const uint32_t bit = pattern >> 15;
++
++        if (PIXELS_LOG2(mode) == 0)
++            put_pixel(ia, repeat_pair(ia, bit, pattern, pattern >> 14), ia->dcp_io[IA_PIX_BG_MIX]);
++        else
++            draw(ia, bit);
++        pattern = ((pattern << 1) | bit) & 0xffff;
++        step(ia, IA_PIX_DST, mode);
++    }
++    ia->dcp_io[IA_PIX_PATTERN] = pattern;
 +}
 +
 +/* Copies go through a buffer of 64 bytes. Fetching fills it with whole
@@ -3545,6 +3788,7 @@ index 000000000..bca3bf980
 +    const uint32_t dst_mode = ia->dcp_io[IA_PIX_DST_MODE];
 +    uint32_t       count    = 1;
 +
++    ia->pair_byte = NULL;
 +    switch (reg) {
 +        case 0x60: /* one pixel */
 +        case 0x61:
@@ -3561,27 +3805,21 @@ index 000000000..bca3bf980
 +        case 0x69:
 +        case 0x6a:
 +        case 0x6b: /* not used by software */
-+            draw_data(ia, val);
++            draw_data(ia, repeat(val, 1 << PIXELS_LOG2(dst_mode)));
++            ia->dcp_io[IA_PIX_PATTERN] = val; /* CARD */
 +            step_after(ia, IA_PIX_DST, reg);
 +            break;
 +        case 0x74: /* expand up to 16 bits of a character, high bit first.
-+                      CARD: the counter goes down by one for each */
-+            for (count = 0; count < 16;) {
-+                draw(ia, (val >> (15 - count)) & 1);
-+                step(ia, IA_PIX_DST, dst_mode);
-+                count++;
-+                if (ia->dcp_io[IA_PIX_COUNT] == 0)
-+                    break;
-+                ia->dcp_io[IA_PIX_COUNT]--;
-+            }
++                      CARD: they replace the pattern, and the counter goes down
++                      by one for each */
++            count = (ia->dcp_io[IA_PIX_COUNT] < 16) ? (ia->dcp_io[IA_PIX_COUNT] + 1) : 16;
++            ia->dcp_io[IA_PIX_PATTERN] = val;
++            draw_pattern(ia, count);
++            ia->dcp_io[IA_PIX_COUNT] -= (count > ia->dcp_io[IA_PIX_COUNT]) ? ia->dcp_io[IA_PIX_COUNT] : count;
 +            break;
-+        case 0x75: /* val + 1 pixels through the pattern. CARD: that is the low
-+                      16 bits of its register, high bit first, repeated */
++        case 0x75: /* val + 1 pixels through the pattern */
 +            count = (val & 0xffff) + 1;
-+            for (uint32_t i = 0; i < count; i++) {
-+                draw(ia, (ia->dcp_io[IA_PIX_PATTERN] >> (15 - (i & 15))) & 1);
-+                step(ia, IA_PIX_DST, dst_mode);
-+            }
++            draw_pattern(ia, count);
 +            ia->dcp_io[IA_PIX_COUNT] = 0;
 +            break;
 +        case 0x76: /* A short sloping line whose steps are known beforehand. The
@@ -3608,7 +3846,9 @@ index 000000000..bca3bf980
 +        case 0x79: /* draw the val + 1 pixels fetched by 7D */
 +            count = (val & 0xffff) + 1;
 +            for (uint32_t i = 0; i < count; i++) {
-+                uint32_t data = ia->pixel_run[(ia->run_first + i) & (ia->run_size - 1)];
++                const uint32_t at   = ia->run_first + i;
++                const uint32_t mask = ia->run_size - 1;
++                uint32_t       data = repeat_pair(ia, ia->pixel_run[at & mask], ia->pixel_run[(at - 1) & mask], ia->pixel_run[(at + 1) & mask]);
 +
 +                /* CARD: 1-bit pixels become all ones, whatever they were, if
 +                   they are copied to larger ones. */
@@ -3617,6 +3857,7 @@ index 000000000..bca3bf980
 +                draw_data(ia, data);
 +                step(ia, IA_PIX_DST, dst_mode);
 +            }
++            ia->dcp_io[IA_PIX_COUNT] = 0; /* CARD */
 +            break;
 +        case 0x7c: /* step the source in the direction given */
 +            step(ia, IA_PIX_SRC, val);
@@ -3625,8 +3866,10 @@ index 000000000..bca3bf980
 +            count = (val & 0xffff) + 1;
 +            fetch_run(ia, count);
 +            return 4 + ((((count << PIXELS_LOG2(ia->dcp_io[IA_PIX_SRC_MODE])) / 8) + 1) / 4); /* CARD */
-+        default: /* CARD: 70-73, 7A, 7B, 7E and 7F make the card hang. They are
-+                    ignored here; no software is known to use them */
++        default: /* CARD: 70-73, 7A, 7B, 7E and 7F make the processor hang until
++                    the PC resets it; no software is known to use them */
++            ia->dcp.stop      = DCP_STOP_DRAWING;
++            ia->drawing_stuck = 2;
 +            break;
 +    }
 +    return drawing_time(ia, count);
@@ -3690,10 +3933,10 @@ index cbc090179..291c31d67 100644
          vid_svga_core_test.c
 diff --git a/tests/video/vid_ibm_dcp_test.c b/tests/video/vid_ibm_dcp_test.c
 new file mode 100644
-index 000000000..34027598f
+index 000000000..4877cf9ae
 --- /dev/null
 +++ b/tests/video/vid_ibm_dcp_test.c
-@@ -0,0 +1,194 @@
+@@ -0,0 +1,234 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -3854,7 +4097,7 @@ index 000000000..34027598f
 +        failures++;
 +    }
 +
-+    /* Divide r2:RL by r1, measured on a card; the last two do not fit. */
++    /* Divide r2:r3 by r1, measured on a card; the last two do not fit. */
 +    for (int i = 0; i < 5; i++) {
 +        static const uint32_t cases[5][6] = {
 +            { 0x2921, 0xffffffff, 0xffffffff, 1, 0xffffffff, 0          },
@@ -3868,7 +4111,7 @@ index 000000000..34027598f
 +        code[0]  = cases[i][0];
 +        dcp.r[1] = cases[i][1];
 +        dcp.r[2] = cases[i][2];
-+        dcp.rl   = cases[i][3];
++        dcp.r[3] = cases[i][3];
 +        (void) dcp_run(&dcp, 1);
 +        if ((dcp.rl != cases[i][4]) || (dcp.rh != cases[i][5])) {
 +            printf("divide %d: %08x rest %08x\n", i, dcp.rl, dcp.rh);
@@ -3876,13 +4119,53 @@ index 000000000..34027598f
 +        }
 +    }
 +
-+    /* An unknown instruction must stop with pc unchanged. */
-+    dcp_reset(&dcp);
-+    code[0] = 0xb000;
-+    (void) dcp_run(&dcp, 4);
-+    if ((dcp.stop != DCP_STOP_UNKNOWN) || (dcp.pc != 0)) {
-+        printf("unknown instruction did not stop\n");
-+        failures++;
++    /* CARD: the conditions when a quotient is read at once. r2 is 20805h, r1 and
++       r3 as listed; then conditions 0, 5 and 6. */
++    for (int i = 0; i < 4; i++) {
++        static const uint32_t cases[4][5] = {
++            { 0x0000ffff, 0x771a4c61, 1, 1, 0 },
++            { 0xffff4c1f, 0x6d7c2a78, 1, 0, 1 },
++            { 0x29a57c35, 0xffff1e23, 0, 0, 1 },
++            { 0x80000000, 0xffff8000, 0, 1, 0 }
++        };
++
++        dcp_reset(&dcp);
++        code[0]  = 0x2921;
++        code[1]  = 0x9081;
++        dcp.r[1] = cases[i][0];
++        dcp.r[2] = 0x20805;
++        dcp.r[3] = cases[i][1];
++        (void) dcp_run(&dcp, 2);
++        if (((uint32_t) dcp.overflow != cases[i][2]) || ((uint32_t) dcp.lt != cases[i][3]) || ((uint32_t) dcp.gt != cases[i][4])) {
++            printf("conditions after a division %d: %d %d %d\n", i, dcp.overflow, dcp.lt, dcp.gt);
++            failures++;
++        }
++    }
++
++    /* CARD: 1011 iccc loops only while a condition does not hold. */
++    for (int inverted = 0; inverted < 2; inverted++)
++        for (int eq = 0; eq < 2; eq++) {
++            const int again = (eq == inverted);
++
++            dcp_reset(&dcp);
++            dcp.loop = 3;
++            dcp.eq   = eq;
++            code[0]  = (inverted ? 0xb900 : 0xb100) | 0x10;
++            (void) dcp_run(&dcp, 1);
++            if ((dcp.pc != (again ? 0x22 : 2)) || (dcp.loop != (again ? 2 : 3))) {
++                printf("conditional loop %d %d: pc %x loop %x\n", inverted, eq, dcp.pc, dcp.loop);
++                failures++;
++            }
++        }
++
++    /* A loop with delay as the instruction that is delayed; every opcode must
++       leave the interpreter in order, whatever it does to the program. */
++    for (uint32_t op = 0; op < 0x10000; op++) {
++        dcp_reset(&dcp);
++        dcp.loop = 5;
++        for (int i = 0; i < 8; i++)
++            code[i] = op;
++        (void) dcp_run(&dcp, 8);
 +    }
 +
 +    printf("%s\n", failures ? "FAIL" : "PASS");
@@ -3890,10 +4173,10 @@ index 000000000..34027598f
 +}
 diff --git a/tests/video/vid_ibm_ia_test.c b/tests/video/vid_ibm_ia_test.c
 new file mode 100644
-index 000000000..08c3a624b
+index 000000000..c65ad83a5
 --- /dev/null
 +++ b/tests/video/vid_ibm_ia_test.c
-@@ -0,0 +1,371 @@
+@@ -0,0 +1,411 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -3949,28 +4232,30 @@ index 000000000..08c3a624b
 +static void
 +test_window(ia_host_t *ia)
 +{
++    ia_host_io_write(ia, IA_REG_WINDOW0, 0xdf); /* the upper half */
++    ia_host_io_write(ia, IA_REG_WINDOW1, 0xdf);
 +    ia_host_io_write(ia, IA_REG_PAGE, 2);
 +    ia_host_io_write(ia, IA_REG_MODE, 0x63);
-+    ia_host_window_writew(ia, 0x010, 0x12a5);
++    ia_host_window_writew(ia, 0x1010, 0x12a5);
 +    CHECK(ia->code[0x2010] == 0xa5);
 +    CHECK(ia->code[0x2011] == 0x12);
-+    ia_host_window_write(ia, 0x013, 0x77); /* fills the whole word */
++    ia_host_window_write(ia, 0x1013, 0x77); /* fills the whole word */
 +    CHECK(ia->code[0x2012] == 0x77);
 +    CHECK(ia->code[0x2013] == 0x77);
 +    ia_host_io_write(ia, IA_REG_MODE, 0x43); /* the bytes of a word exchanged */
-+    ia_host_window_writew(ia, 0x014, 0x12a5);
++    ia_host_window_writew(ia, 0x1014, 0x12a5);
 +    CHECK(ia->code[0x2014] == 0x12);
 +    CHECK(ia->code[0x2015] == 0xa5);
 +    CHECK(ia->local[0x2010] == 0x00);
 +
 +    ia_host_io_write(ia, IA_REG_MODE, 0x61);
-+    CHECK(ia_host_window_read(ia, 0x010) == 0x00);
-+    ia_host_window_write(ia, 0x010, 0x5a);
++    CHECK(ia_host_window_read(ia, 0x1010) == 0x00);
++    ia_host_window_write(ia, 0x1010, 0x5a);
 +    CHECK(ia->local[0x2010] == 0x5a);
 +
 +    ia_host_io_write(ia, IA_REG_PAGE, 0x100); /* bank 1 is not fitted */
-+    ia_host_window_write(ia, 0x000, 0x12);
-+    CHECK(ia_host_window_read(ia, 0x000) == 0xff);
++    ia_host_window_write(ia, 0x1000, 0x12);
++    CHECK(ia_host_window_read(ia, 0x1000) == 0xff);
 +}
 +
 +static void
@@ -4016,21 +4301,20 @@ index 000000000..08c3a624b
 +{
 +    for (uint32_t i = 0; i < IA_ROM_SIZE; i++)
 +        ia->rom[i] = i / IA_WINDOW_SIZE;
++    CHECK(ia_host_window_read(ia, 0x0123) == 0);
 +    for (int bank = 0; bank < 4; bank++) {
 +        ia_host_io_write(ia, IA_REG_MODE, bank << IA_MODE_BANK_SHIFT);
-+        CHECK(ia_host_window_read(ia, 0x123) == ((bank + 1) & 3));
++        CHECK(ia_host_window_read(ia, 0x1123) == ((bank + 1) & 3));
 +    }
 +    ia_host_io_write(ia, IA_REG_MODE, 0x40);
-+    CHECK(ia_host_window_read(ia, 0x123) == 0xff);
++    CHECK(ia_host_window_read(ia, 0x1123) == 0xff);
 +}
 +
-+/* The window can take the place of the ROM as well, and is 8 KB then. */
++/* The window covers the PC's 4 KB pages from one register up to the other. */
 +static void
 +test_wide_window(ia_host_t *ia)
 +{
 +    ia_host_pos_write(ia, 0x103, 0x58); /* D6000h */
-+    CHECK(ia_host_window_base(ia) == 0xd7000);
-+    CHECK(ia_host_window_size(ia) == 0x1000);
 +    ia_host_io_write(ia, IA_REG_WINDOW0, 0xd7);
 +    ia_host_io_write(ia, IA_REG_WINDOW1, 0xd7);
 +    CHECK(ia_host_window_base(ia) == 0xd7000);
@@ -4039,23 +4323,27 @@ index 000000000..08c3a624b
 +    CHECK(ia_host_window_base(ia) == 0xd6000);
 +    CHECK(ia_host_window_size(ia) == 0x2000);
 +
++    /* the page register belongs to the first page that is covered */
 +    ia_host_io_write(ia, IA_REG_MODE, 0x61);
 +    ia_host_io_write(ia, IA_REG_PAGE, 0x20);
 +    ia_host_window_writew(ia, 0x0010, 0x1234);
 +    ia_host_window_writew(ia, 0x1010, 0x5678);
 +    ia_host_io_write(ia, IA_REG_WINDOW0, 0xd7);
-+    CHECK(ia_host_window_read(ia, 0x1010) == 0x34); /* 4 KB again */
++    CHECK(ia_host_window_read(ia, 0x1010) == 0x34);
 +    ia_host_io_write(ia, IA_REG_PAGE, 0x21);
 +    CHECK(ia_host_window_read(ia, 0x1010) == 0x78);
 +}
 +
-+/* A write to a watched port asks the PC for the palette, if flag 17 is clear. */
++/* An access to a watched port sets flag 19. The PC sees bit 2 only while flag
++   17 is set as well and the bit is enabled. */
 +static void
 +test_watch(ia_host_t *ia)
 +{
 +    ia->running = 1;
 +    ia_host_io_write(ia, IA_REG_STATUS, 0xffff);
++    ia_host_io_write(ia, IA_REG_ENABLE, 0);
 +    ia->dcp.flags                 = 0;
++    ia->dcp_io[IA_IO_WATCH]       = 0;
 +    ia->dcp_io[IA_IO_WATCH_FIRST] = 0x800003c8;
 +    ia->dcp_io[IA_IO_WATCH_LAST]  = 0x800003c9;
 +    ia_host_watch(ia, 0x3c9);
@@ -4065,12 +4353,13 @@ index 000000000..08c3a624b
 +    CHECK(ia->dcp.flags == 0);
 +    ia_host_watch(ia, 0x3c9);
 +    CHECK(ia->dcp.flags == DCP_FLAG_WATCH);
-+    CHECK(ia_host_io_read(ia, IA_REG_STATUS) == IA_STATUS_WATCH);
-+    ia_host_io_write(ia, IA_REG_STATUS, IA_STATUS_WATCH);
-+    CHECK(ia->dcp.flags == 0);
-+    ia->dcp.flags = DCP_FLAG_WATCH_OWN;
-+    ia_host_watch(ia, 0x3c8);
++    ia->dcp.flags |= DCP_FLAG_READY;
 +    CHECK(ia_host_io_read(ia, IA_REG_STATUS) == 0);
++    ia_host_io_write(ia, IA_REG_ENABLE, IA_STATUS_WATCH);
++    CHECK(ia_host_io_read(ia, IA_REG_STATUS) == IA_STATUS_WATCH);
++    ia->dcp.flags &= ~DCP_FLAG_WATCH;
++    CHECK(ia_host_io_read(ia, IA_REG_STATUS) == 0);
++    ia_host_io_write(ia, IA_REG_ENABLE, 0);
 +    ia->dcp_io[IA_IO_WATCH] = 0;
 +    ia->running             = 0;
 +}
@@ -4228,6 +4517,39 @@ index 000000000..08c3a624b
 +    ia_pixel_command(ia, 0x75, 16);
 +    CHECK((ia->local[0 ^ 1] == 1) && (ia->local[1 ^ 1] == 0) && (ia->local[15 ^ 1] == 1) && (ia->local[16 ^ 1] == 1));
 +    CHECK(ia->dcp_io[IA_PIX_DST] == 17);
++    CHECK(ia->dcp_io[IA_PIX_PATTERN] == 0x0003); /* it has gone round by one */
++    ia_pixel_command(ia, 0x69, 0x8000);          /* writes the pattern as well */
++    ia->dcp_io[IA_PIX_COUNT] = 9;
++    ia_pixel_command(ia, 0x74, 0x0040); /* ten bits of a character */
++    CHECK((ia->local[27 ^ 1] == 1) && (ia->dcp_io[IA_PIX_PATTERN] == 1) && (ia->dcp_io[IA_PIX_COUNT] == 0));
++
++    /* CARD: 1-bit pixels are compared in pairs. These drawings are four of
++       those made on the card: byte before, compare byte, and byte after 0 was
++       drawn wherever the pair is less. */
++    for (int i = 0; i < 4; i++) {
++        static const uint8_t pairs[4][3] = {
++            { 0x9a, 0xfc, 0x02 }, { 0x9d, 0xfc, 0x0d }, { 0xa3, 0xfc, 0x03 }, { 0x94, 0xfc, 0x00 }
++        };
++
++        ia->local[0x2000 ^ 1]         = pairs[i][0];
++        ia->dcp_io[IA_PIX_DST]        = 0x2000 * 8;
++        ia->dcp_io[IA_PIX_DST_MODE]   = 0xc03;
++        ia->dcp_io[IA_PIX_PATTERN]    = 0;
++        ia->dcp_io[IA_PIX_COMPARE]    = pairs[i][1];
++        ia->dcp_io[IA_PIX_COMPARE_FN] = 2;
++        ia_pixel_command(ia, 0x75, 7);
++        CHECK(ia->local[0x2000 ^ 1] == pairs[i][2]);
++    }
++    ia->dcp_io[IA_PIX_COMPARE_FN] = 0;
++    ia->dcp_io[IA_PIX_DST_MODE]   = 0xf03;
++
++    /* CARD: this command never ends */
++    ia_pixel_command(ia, 0x7b, 0);
++    CHECK(ia->dcp.stop == DCP_STOP_DRAWING);
++    ia_host_io_write(ia, IA_REG_RESET, 1);
++    CHECK((ia->dcp.stop == DCP_RUNNING) && ia->drawing_stuck);
++    ia_host_io_write(ia, IA_REG_RESET, 1);
++    CHECK(!ia->drawing_stuck);
 +
 +    /* CARD: a run longer than the buffer of 64 bytes replaces its beginning */
 +    for (int i = 0; i < 256; i++)
@@ -4249,6 +4571,7 @@ index 000000000..08c3a624b
 +
 +    if (!ia_host_init(&ia, 0x01))
 +        return 1;
++    ia_pixel_command(&ia, 0x79, 0xffff); /* safe before anything was fetched */
 +    test_pos(&ia);
 +    test_window(&ia);
 +    test_registers(&ia);

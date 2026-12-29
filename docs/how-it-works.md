@@ -2,7 +2,7 @@
 
 The [front page](../README.md) says what this is. The patches are made against
 86Box `38bd9f43857f67e19530051c95c669c80ac30b4c` (master, 25 December 2026) and
-also apply to `c0bce25db` (27 December 2026). Apply them in order. In function
+also apply to `64c2e1b00` (29 December 2026), and build there with their tests passing. Apply them in order. In function
 they are independent, so each could be its own pull request.
 
 Tried as a Linux build (SDL window) and as a Windows build (Qt windows,
@@ -99,7 +99,7 @@ POS register was checked on the real card.
   in the source and should be confirmed on a real card.
 - A dump of the card's BIOS ROM must be provided. It has been read completely
   from the real card (16 KB, `ibm_ia.bin`) but is not in this repository.
-- The work must be functionally complete.
+- The work must be functionally complete. The front page lists what is left.
 - Some things known only from IBM's later drivers are not measured; the source
   calls each of them an inference.
 
