@@ -258,7 +258,7 @@ typedef struct gpib_mca_t {
     uint8_t imr1;
     uint8_t imr2;
     uint8_t spmr;
-    uint8_t polled;       /* its status byte is being read by a serial poll */
+    uint8_t polled; /* its status byte is being read by a serial poll */
     uint8_t admr;
     uint8_t adsr;   /* only LPAS, TPAS, LA, TA, SPMS and MJMN */
     uint8_t adr[2]; /* own GPIB addresses */
@@ -604,7 +604,7 @@ gpib_command(gpib_mca_t *dev, uint8_t cmd)
                     if (adsr & ADSR_LA)
                         dev->isr1 |= ISR1_DET;
                     break;
-                case 0x09: /* take control: the talker becomes the controller */
+                case 0x09:              /* take control: the talker becomes the controller */
                     if (adsr & ADSR_TA) /* CARD: which it already is */
                         break;
                     dev->cic = dev->atn = 0;
@@ -751,7 +751,7 @@ gpib_chip_reset(gpib_mca_t *dev)
     dev->remote = dev->locked = dev->tcs = 0;
     dev->atn_event = dev->out_full = dev->send_end = 0;
     dev->in_full = dev->held = dev->held_at_once = dev->ended = dev->wait = 0;
-    dev->polled = 0;
+    dev->polled                                                           = 0;
 }
 
 /* "ton" and "lon" work as soon as the chip is out of the reset state. */

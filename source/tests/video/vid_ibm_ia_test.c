@@ -291,11 +291,11 @@ test_display(ia_host_t *ia)
 static uint8_t
 draw_over(ia_host_t *ia, uint8_t d, uint8_t s, int function)
 {
-    ia->local[1]                 = d; /* pixel 0; the bytes of a halfword are exchanged */
-    ia->dcp_io[IA_PIX_DST]       = 0;
-    ia->dcp_io[IA_PIX_DST_MODE]  = 0xf03;
-    ia->dcp_io[IA_PIX_FG_COLOR]  = s;
-    ia->dcp_io[IA_PIX_FG_MIX]    = function;
+    ia->local[1]                = d; /* pixel 0; the bytes of a halfword are exchanged */
+    ia->dcp_io[IA_PIX_DST]      = 0;
+    ia->dcp_io[IA_PIX_DST_MODE] = 0xf03;
+    ia->dcp_io[IA_PIX_FG_COLOR] = s;
+    ia->dcp_io[IA_PIX_FG_MIX]   = function;
     ia_pixel_command(ia, 0x60, 0);
     return ia->local[1];
 }
@@ -305,8 +305,22 @@ test_drawing(ia_host_t *ia)
 {
     /* CARD: mixes 16-31 of a source 5Ah with 40h and with C4h */
     static const uint8_t mixed[16][2] = {
-        { 0x40, 0x5a }, { 0x1a, 0x96 }, { 0xe6, 0x6a }, { 0x9a, 0x1e }, { 0x5a, 0xc4 }, { 0x0d, 0xcb }, { 0xf3, 0x35 }, { 0x4d, 0x8f },
-        { 0x00, 0xff }, { 0x1a, 0x00 }, { 0x00, 0x6a }, { 0x9a, 0xff }, { 0x00, 0x00 }, { 0x0d, 0x00 }, { 0x00, 0x35 }, { 0x4d, 0x8f }
+        { 0x40, 0x5a },
+        { 0x1a, 0x96 },
+        { 0xe6, 0x6a },
+        { 0x9a, 0x1e },
+        { 0x5a, 0xc4 },
+        { 0x0d, 0xcb },
+        { 0xf3, 0x35 },
+        { 0x4d, 0x8f },
+        { 0x00, 0xff },
+        { 0x1a, 0x00 },
+        { 0x00, 0x6a },
+        { 0x9a, 0xff },
+        { 0x00, 0x00 },
+        { 0x0d, 0x00 },
+        { 0x00, 0x35 },
+        { 0x4d, 0x8f }
     };
     /* CARD: which of 3Fh, 40h and 41h compare functions 0-7 let change at 40h */
     static const uint8_t compared[8] = { 7, 0, 1, 6, 2, 5, 4, 3 };
@@ -349,7 +363,10 @@ test_drawing(ia_host_t *ia)
        drawn wherever the pair is less. */
     for (int i = 0; i < 4; i++) {
         static const uint8_t pairs[4][3] = {
-            { 0x9a, 0xfc, 0x02 }, { 0x9d, 0xfc, 0x0d }, { 0xa3, 0xfc, 0x03 }, { 0x94, 0xfc, 0x00 }
+            { 0x9a, 0xfc, 0x02 },
+            { 0x9d, 0xfc, 0x0d },
+            { 0xa3, 0xfc, 0x03 },
+            { 0x94, 0xfc, 0x00 }
         };
 
         ia->local[0x2000 ^ 1]         = pairs[i][0];

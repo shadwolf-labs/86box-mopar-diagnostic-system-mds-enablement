@@ -86,26 +86,26 @@ static const struct {
     uint32_t    r2;
     uint32_t    want;
 } rows[] = {
-    { "add quick -1",     { 0x03f1 },                 1, 5,          0, 4          },
+    { "add quick -1",      { 0x03f1 },                 1, 5,          0, 4          },
     { "31 minus register", { 0x09f1 },                 1, 5,          0, 26         },
-    { "move quick -1",    { 0x13f1 },                 1, 5,          0, 0xffffffff },
-    { "add 32-bit",       { 0x2031, 0x7008, 0x0001 }, 3, 0,          0, 0x17008    },
-    { "and 32-bit",       { 0x2041, 0xffff, 0x07ff }, 3, 0x88123456, 0, 0x00123456 },
-    { "or 32-bit",        { 0x2441, 0x0000, 0x8800 }, 3, 0x00123456, 0, 0x88123456 },
-    { "negate",           { 0x2021 },                 1, 5,          0, 0xfffffffb },
-    { "not",              { 0x2421 },                 1, 0xffff0000, 0, 0x0000ffff },
-    { "absolute",         { 0x2821 },                 1, 0xfffffffb, 0, 5          },
-    { "sign extend",      { 0x3821 },                 1, 0x0000ffff, 0, 0xffffffff },
-    { "set bit",          { 0x2aa1 },                 1, 0,          0, 0x400      },
-    { "clear bit",        { 0x2ea1 },                 1, 0xffff,     0, 0xfbff     },
-    { "shift left",       { 0x2341 },                 1, 0x0f,       0, 0xf0       },
-    { "shift left long",  { 0x2071, 0x0100 },         2, 0xab,       0, 0xab0000   },
-    { "shift right",      { 0x2781 },                 1, 0xab00,     0, 0xab       },
-    { "add",              { 0x4121 },                 1, 5,          3, 8          },
-    { "reverse subtract", { 0x4921 },                 1, 5,          3, 0xfffffffe },
-    { "move",             { 0x5121 },                 1, 5,          3, 3          },
-    { "subtract",         { 0x5521 },                 1, 5,          3, 2          },
-    { "exchange",         { 0x5821 },                 1, 5,          3, 3          }
+    { "move quick -1",     { 0x13f1 },                 1, 5,          0, 0xffffffff },
+    { "add 32-bit",        { 0x2031, 0x7008, 0x0001 }, 3, 0,          0, 0x17008    },
+    { "and 32-bit",        { 0x2041, 0xffff, 0x07ff }, 3, 0x88123456, 0, 0x00123456 },
+    { "or 32-bit",         { 0x2441, 0x0000, 0x8800 }, 3, 0x00123456, 0, 0x88123456 },
+    { "negate",            { 0x2021 },                 1, 5,          0, 0xfffffffb },
+    { "not",               { 0x2421 },                 1, 0xffff0000, 0, 0x0000ffff },
+    { "absolute",          { 0x2821 },                 1, 0xfffffffb, 0, 5          },
+    { "sign extend",       { 0x3821 },                 1, 0x0000ffff, 0, 0xffffffff },
+    { "set bit",           { 0x2aa1 },                 1, 0,          0, 0x400      },
+    { "clear bit",         { 0x2ea1 },                 1, 0xffff,     0, 0xfbff     },
+    { "shift left",        { 0x2341 },                 1, 0x0f,       0, 0xf0       },
+    { "shift left long",   { 0x2071, 0x0100 },         2, 0xab,       0, 0xab0000   },
+    { "shift right",       { 0x2781 },                 1, 0xab00,     0, 0xab       },
+    { "add",               { 0x4121 },                 1, 5,          3, 8          },
+    { "reverse subtract",  { 0x4921 },                 1, 5,          3, 0xfffffffe },
+    { "move",              { 0x5121 },                 1, 5,          3, 3          },
+    { "subtract",          { 0x5521 },                 1, 5,          3, 2          },
+    { "exchange",          { 0x5821 },                 1, 5,          3, 3          }
 };
 
 int

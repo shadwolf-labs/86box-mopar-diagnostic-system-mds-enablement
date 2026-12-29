@@ -417,7 +417,7 @@ ia_pixel_command(ia_host_t *ia, uint8_t reg, uint32_t val)
         case 0x74: /* expand up to 16 bits of a character, high bit first.
                       CARD: they replace the pattern, and the counter goes down
                       by one for each */
-            count = (ia->dcp_io[IA_PIX_COUNT] < 16) ? (ia->dcp_io[IA_PIX_COUNT] + 1) : 16;
+            count                      = (ia->dcp_io[IA_PIX_COUNT] < 16) ? (ia->dcp_io[IA_PIX_COUNT] + 1) : 16;
             ia->dcp_io[IA_PIX_PATTERN] = val;
             draw_pattern(ia, count);
             ia->dcp_io[IA_PIX_COUNT] -= (count > ia->dcp_io[IA_PIX_COUNT]) ? ia->dcp_io[IA_PIX_COUNT] : count;
@@ -471,8 +471,8 @@ ia_pixel_command(ia_host_t *ia, uint8_t reg, uint32_t val)
             count = (val & 0xffff) + 1;
             fetch_run(ia, count);
             return 4 + ((((count << PIXELS_LOG2(ia->dcp_io[IA_PIX_SRC_MODE])) / 8) + 1) / 4); /* CARD */
-        default: /* CARD: 70-73, 7A, 7B, 7E and 7F make the processor hang until
-                    the PC resets it; no software is known to use them */
+        default:                                                                              /* CARD: 70-73, 7A, 7B, 7E and 7F make the processor hang until
+                                                                                                 the PC resets it; no software is known to use them */
             ia->dcp.stop      = DCP_STOP_DRAWING;
             ia->drawing_stuck = 2;
             break;

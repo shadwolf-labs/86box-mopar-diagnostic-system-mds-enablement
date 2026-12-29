@@ -369,7 +369,7 @@ op_bit(dcp_t *dcp, int row, int r, uint32_t n)
 static void
 op_shift(dcp_t *dcp, int row, int r, uint32_t n)
 {
-    const uint32_t old   = dcp->r[r];
+    const uint32_t old    = dcp->r[r];
     const uint32_t before = dcp->shifted; /* the operand of the shift before */
     int            carry  = 0;
 
@@ -453,8 +453,8 @@ divide_signed(dcp_t *dcp, uint32_t hi, uint32_t lo, uint32_t d)
         d = 0 - d;
     /* CARD: a quotient that does not fit into 31 bits and a sign */
     dcp->unit_overflow = (dividend / d) > (0x7fffffffu + (uint64_t) unequal);
-    lo = (uint32_t) dividend;
-    rem = (uint32_t) (dividend >> 32) - d;
+    lo                 = (uint32_t) dividend;
+    rem                = (uint32_t) (dividend >> 32) - d;
 
     for (int i = 0; i < 32; i++) {
         const int below = rem >> 31;
@@ -481,7 +481,7 @@ op_multiply(dcp_t *dcp, int row, int r, int s)
     const uint32_t val = dcp->r[s];
     const uint32_t hi  = dcp->r[s & 14]; /* a 64-bit value: an even register */
     const uint32_t lo  = dcp->r[s | 1];  /* and the one after it */
-    const uint32_t a = dcp->r[r];
+    const uint32_t a   = dcp->r[r];
     uint64_t       p;
 
     dcp->unit_done     = dcp->clock + DCP_UNIT_CYCLES;
@@ -499,8 +499,8 @@ op_multiply(dcp_t *dcp, int row, int r, int s)
             else
                 divide(dcp, 0, val, a);
             break;
-        case 2: /* 64 by 32 bits, signed: a pair of registers is the dividend */
-        case 3: /* the same, unsigned */
+        case 2:           /* 64 by 32 bits, signed: a pair of registers is the dividend */
+        case 3:           /* the same, unsigned */
             if (a == 0) { /* CARD: the remainder is 0 for a negative dividend */
                 dcp->rh = ((row == 2) && (hi >> 31)) ? 0 : lo;
                 dcp->rl = hi;

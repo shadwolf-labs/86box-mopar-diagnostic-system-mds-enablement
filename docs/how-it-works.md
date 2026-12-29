@@ -111,13 +111,19 @@ uses as it is.
 ## Before proposing this to 86Box (their CONTRIBUTING.md)
 
 - **AI use must be disclosed** in the pull request. This code and these
-  documents were written with Claude (Anthropic). A person should review and
-  understand every line first.
+  documents were written with Claude (Anthropic). Their rules do not demand a
+  review by a person, but one should review and understand every line first.
+- **Whoever submits a major addition is expected to maintain it.**
+- Their form asks whether it was discussed with the core contributors first.
+- One pull request per card is the natural way. The serial card is the smallest.
+- The settings page gets a new check box, so a picture of it belongs in the request.
+- Style: the files are formatted with 86Box's own `.clang-format` (version 18) and
+  compile without warnings (gcc, `-Wall -Wextra`).
 - Remove AI work products from the submission: only the patches belong in it.
 - Hardware must behave like the real card, "rather than second-guessing from
   driver expectations". Registers known only from the driver are marked `DRV`
   in the source and should be confirmed on a real card.
-- A dump of the card's BIOS ROM must be provided. It has been read completely
+- A dump of the card's BIOS ROM must be provided, to their ROM repository. It has been read completely
   from the real card (16 KB, `ibm_ia.bin`) but is not in this repository.
 - The work must be functionally complete. The front page lists what is left.
 - Some things known only from IBM's later drivers are not measured; the source

@@ -30,73 +30,73 @@
 #define IA_LOCAL_SIZE  (8u << 20)   /* 23-bit local address space */
 #define IA_BANK_SIZE   (1u << 20)
 #define IA_WINDOW_SIZE 0x1000u
-#define IA_ROM_SIZE    0x4000u      /* U44: four banks of 4 KB */
+#define IA_ROM_SIZE    0x4000u /* U44: four banks of 4 KB */
 #define IA_IO_SIZE     0x80u
 
 /* I/O registers, as offsets from the base selected in POS register 3. All
    are accessed as words. "Name" is ours unless a source is given. */
 enum {
-    IA_REG_MODE    = 0x00, /* bit 1 selects instruction RAM in the window */
-    IA_REG_WINDOW0 = 0x02, /* first and last 4 KB of the window in the PC's */
-    IA_REG_WINDOW1 = 0x04, /* memory, as address >> 12 */
-    IA_REG_PAGE    = 0x06, /* 4 KB page seen through the (first part of the) window */
-    IA_REG_STATUS  = 0x08, /* interrupt status, write 1 to clear */
-    IA_REG_ENABLE  = 0x0a, /* interrupt enable */
-    IA_REG_CONTROL = 0x0c, /* processor control */
-    IA_REG_RESET   = 0x1e, /* bit 0 holds the processor and display in reset */
+    IA_REG_MODE      = 0x00, /* bit 1 selects instruction RAM in the window */
+    IA_REG_WINDOW0   = 0x02, /* first and last 4 KB of the window in the PC's */
+    IA_REG_WINDOW1   = 0x04, /* memory, as address >> 12 */
+    IA_REG_PAGE      = 0x06, /* 4 KB page seen through the (first part of the) window */
+    IA_REG_STATUS    = 0x08, /* interrupt status, write 1 to clear */
+    IA_REG_ENABLE    = 0x0a, /* interrupt enable */
+    IA_REG_CONTROL   = 0x0c, /* processor control */
+    IA_REG_RESET     = 0x1e, /* bit 0 holds the processor and display in reset */
     IA_REG_SPD_DATA  = 0x20, /* the registers of the SPD chip */
     IA_REG_SPD_INDEX = 0x22,
-    IA_REG_INDEX   = 0x28, /* the registers of the DS chip; reads its status */
-    IA_REG_DATA    = 0x2a
+    IA_REG_INDEX     = 0x28, /* the registers of the DS chip; reads its status */
+    IA_REG_DATA      = 0x2a
 };
 
 /* Window mode. CARD: all but bit 1, which is from DRV. */
-#define IA_MODE_LOCAL     0x0001 /* card memory */
-#define IA_MODE_CODE      0x0002 /* instruction RAM */
-#define IA_MODE_REVERSE4  0x0004 /* exchange the pixels in a byte, 4 bits each */
-#define IA_MODE_REVERSE2  0x0008 /* reverse the pixels in a byte, 2 bits each */
-#define IA_MODE_SWAP      0x0010 /* exchange the halfwords of a longword */
-#define IA_MODE_HALFWORDS 0x0020 /* 16-bit values read the same on both sides */
-#define IA_MODE_BANK_SHIFT 7     /* the bank of the ROM, where no memory shows */
-#define IA_MODE_NO_ROM    0x0040 /* the ROM's upper banks do not show */
-#define IA_STATUS_DCP     0x0001 /* request from the display processor */
-#define IA_STATUS_WATCH   0x0004 /* DRV: a watched port of the PC was used */
-#define IA_CONTROL_ATTN   0x0002 /* attention to the display processor */
-#define IA_CONTROL_HALT   0x0004
-#define IA_CONTROL_RUN    0x0008 /* reads back 1 while the processor runs */
+#define IA_MODE_LOCAL      0x0001 /* card memory */
+#define IA_MODE_CODE       0x0002 /* instruction RAM */
+#define IA_MODE_REVERSE4   0x0004 /* exchange the pixels in a byte, 4 bits each */
+#define IA_MODE_REVERSE2   0x0008 /* reverse the pixels in a byte, 2 bits each */
+#define IA_MODE_SWAP       0x0010 /* exchange the halfwords of a longword */
+#define IA_MODE_HALFWORDS  0x0020 /* 16-bit values read the same on both sides */
+#define IA_MODE_BANK_SHIFT 7      /* the bank of the ROM, where no memory shows */
+#define IA_MODE_NO_ROM     0x0040 /* the ROM's upper banks do not show */
+#define IA_STATUS_DCP      0x0001 /* request from the display processor */
+#define IA_STATUS_WATCH    0x0004 /* DRV: a watched port of the PC was used */
+#define IA_CONTROL_ATTN    0x0002 /* attention to the display processor */
+#define IA_CONTROL_HALT    0x0004
+#define IA_CONTROL_RUN     0x0008 /* reads back 1 while the processor runs */
 
 /* Local I/O locations of the display chips, as the processor sees them. DS
    makes the timing, SPD turns pixels into colors; both have an index register
    and a data register. The names DS and SPD are IBM's (DCP). */
-#define IA_IO_WATCH_FIRST 0x05 /* PC addresses to watch, bit 31 is set */
-#define IA_IO_WATCH_LAST  0x06
-#define IA_IO_WATCH       0x07 /* 2: watch I/O ports; other values are not known */
-#define IA_IO_SPD_DATA    0x10
-#define IA_IO_SPD_INDEX   0x11 /* reads the monitor ID */
-#define IA_IO_DS_INDEX    0x14 /* reads the display status */
-#define IA_IO_DS_DATA     0x15
+#define IA_IO_WATCH_FIRST   0x05 /* PC addresses to watch, bit 31 is set */
+#define IA_IO_WATCH_LAST    0x06
+#define IA_IO_WATCH         0x07 /* 2: watch I/O ports; other values are not known */
+#define IA_IO_SPD_DATA      0x10
+#define IA_IO_SPD_INDEX     0x11 /* reads the monitor ID */
+#define IA_IO_DS_INDEX      0x14 /* reads the display status */
+#define IA_IO_DS_DATA       0x15
 #define IA_DS_STATUS_HSYNC  0x0800
 #define IA_DS_STATUS_VSYNC  0x1000
 #define IA_DS_STATUS_BLANK  0x2000 /* vertical blanking */
 #define IA_DS_STATUS_FIELD  0x8000 /* changes with every frame, or field if interlaced */
 #define IA_DS_STATUS_HBLANK 0x4000
 
-#define IA_DS_INDEX_STEP  0x10
+#define IA_DS_INDEX_STEP    0x10
 
 /* DS registers. 20h and up are free for software. */
-#define IA_DS_ALL_COLUMNS 0  /* pixels of a line including blanking, less one */
-#define IA_DS_WIDTH       2  /* last pixel shown */
-#define IA_DS_HSYNC       1  /* last pixel before the sync pulse */
-#define IA_DS_HSYNC_END   3  /* low 8 bits: last pixel of the sync pulse */
-#define IA_DS_ALL_LINES   4  /* lines including blanking, less one */
-#define IA_DS_VSYNC       5  /* last line before the sync pulse */
-#define IA_DS_HEIGHT      6  /* last line shown, of one field if interlaced */
-#define IA_DS_VSYNC_END   7  /* low 5 bits: last line of the sync pulse */
-#define IA_DS_START_HIGH  8  /* byte address of the picture */
-#define IA_DS_START_LOW   9
-#define IA_DS_PITCH       10 /* pixels from one line to the next, less one */
-#define IA_DS_MODE        13
-#define IA_DS_CONTROL     15
+#define IA_DS_ALL_COLUMNS     0 /* pixels of a line including blanking, less one */
+#define IA_DS_WIDTH           2 /* last pixel shown */
+#define IA_DS_HSYNC           1 /* last pixel before the sync pulse */
+#define IA_DS_HSYNC_END       3 /* low 8 bits: last pixel of the sync pulse */
+#define IA_DS_ALL_LINES       4 /* lines including blanking, less one */
+#define IA_DS_VSYNC           5 /* last line before the sync pulse */
+#define IA_DS_HEIGHT          6 /* last line shown, of one field if interlaced */
+#define IA_DS_VSYNC_END       7 /* low 5 bits: last line of the sync pulse */
+#define IA_DS_START_HIGH      8 /* byte address of the picture */
+#define IA_DS_START_LOW       9
+#define IA_DS_PITCH           10 /* pixels from one line to the next, less one */
+#define IA_DS_MODE            13
+#define IA_DS_CONTROL         15
 #define IA_DS_MODE_DOUBLED    0x0008 /* every line is shown twice */
 #define IA_DS_MODE_INTERLACED 0x0010
 #define IA_DS_CONTROL_OWN     0x2000 /* 0: the VGA picture is passed through */
@@ -112,7 +112,7 @@ enum {
 #define IA_SPD_MONITOR       6 /* compares the signals to the monitor */
 #define IA_SPD_CLOCK         7 /* pixel clock */
 
-#define IA_PIXEL_RUN 512 /* CARD: the copy buffer holds 64 bytes */
+#define IA_PIXEL_RUN         512 /* CARD: the copy buffer holds 64 bytes */
 
 /* The picture of the system board VGA as the card receives it: 8-bit color
    numbers, including the border. */
@@ -123,9 +123,9 @@ typedef struct ia_vga_t {
 } ia_vga_t;
 
 typedef struct ia_host_t {
-    uint8_t  rom[IA_ROM_SIZE];    /* U44 */
-    uint8_t *code;                /* IA_CODE_SIZE bytes */
-    uint8_t *local;               /* IA_LOCAL_SIZE bytes, indexed by local address */
+    uint8_t  rom[IA_ROM_SIZE]; /* U44 */
+    uint8_t *code;             /* IA_CODE_SIZE bytes */
+    uint8_t *local;            /* IA_LOCAL_SIZE bytes, indexed by local address */
 
     uint8_t  pos[8];
     uint16_t regs[IA_IO_SIZE / 2];
@@ -137,14 +137,14 @@ typedef struct ia_host_t {
     uint32_t slice_start; /* the processor's clock at frame_pos */
 
     dcp_t    dcp;
-    uint32_t dcp_io[DCP_IO_SIZE];     /* pixel, CRT controller and SPD registers */
-    uint32_t run_first;               /* where in pixel_run the fetched pixels start */
-    uint16_t local_last;              /* the last halfword of local memory moved */
-    uint8_t  drawing_stuck;           /* resets until a hanging command is over */
-    uint8_t *pair_byte;               /* the last 1-bit pixel's byte, during a command */
-    uint8_t  pair_old;                /* and what was in it before the command */
-    uint32_t run_size;                /* size of the copy buffer in pixels */
-    uint32_t drawing_done;            /* dcp.clock when the drawing unit is free again */
+    uint32_t dcp_io[DCP_IO_SIZE]; /* pixel, CRT controller and SPD registers */
+    uint32_t run_first;           /* where in pixel_run the fetched pixels start */
+    uint16_t local_last;          /* the last halfword of local memory moved */
+    uint8_t  drawing_stuck;       /* resets until a hanging command is over */
+    uint8_t *pair_byte;           /* the last 1-bit pixel's byte, during a command */
+    uint8_t  pair_old;            /* and what was in it before the command */
+    uint32_t run_size;            /* size of the copy buffer in pixels */
+    uint32_t drawing_done;        /* dcp.clock when the drawing unit is free again */
 
     /* VGA pass-through; see ia_host_capture_line(). Times are in processor
        cycles since the start of a VGA frame. */
@@ -153,23 +153,23 @@ typedef struct ia_host_t {
     uint32_t vga_cycles;     /* dcp.clock that vga_pos belongs to */
     uint32_t capture_wanted; /* pixels to copy, 0 if none are */
     int      capture_line;
-    uint32_t capture_end;    /* cycles until the line has been copied */
-    uint32_t capture_start;  /* dcp.clock when copying was asked for */
+    uint32_t capture_end;             /* cycles until the line has been copied */
+    uint32_t capture_start;           /* dcp.clock when copying was asked for */
     uint32_t pixel_run[IA_PIXEL_RUN]; /* pixels fetched by command 7D for 79 */
     uint8_t  monitor_mono;            /* black-and-white: only green is connected */
     uint32_t frame_count;             /* frames since the machine started */
-    uint16_t ds_reg[256];      /* DS chip registers, indexed through 14/15 */
-    uint8_t  ds_index;      /* set by the processor */
-    uint8_t  ds_host_index; /* set by the PC */
-    uint8_t  spd[256];     /* SPD registers, indexed through 11/10 */
-    uint8_t  palette[768]; /* red, green, blue */
+    uint16_t ds_reg[256];             /* DS chip registers, indexed through 14/15 */
+    uint8_t  ds_index;                /* set by the processor */
+    uint8_t  ds_host_index;           /* set by the PC */
+    uint8_t  spd[256];                /* SPD registers, indexed through 11/10 */
+    uint8_t  palette[768];            /* red, green, blue */
     uint8_t  palette_index;
     uint8_t  palette_parts[3]; /* red, green and blue on their way in */
     uint8_t  spd_part;         /* which of the three is next */
     uint32_t checksum;
     uint32_t frame_cycles; /* length of a frame */
     uint32_t frame_active; /* and of its part before vertical blanking */
-    uint32_t frame_pos; /* cycles into the current frame */
+    uint32_t frame_pos;    /* cycles into the current frame */
 
     /* Access to PC memory as bus master. The address is 24 bits. */
     uint8_t (*mca_read)(void *priv, uint32_t addr);

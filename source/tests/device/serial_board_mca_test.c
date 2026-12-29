@@ -10,16 +10,17 @@
 
 #include <stdio.h>
 
-#define CHECK(expr) do { \
-    if (!(expr)) { \
-        fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #expr); \
-        exit(1); \
-    } \
-} while (0)
+#define CHECK(expr)                                                    \
+    do {                                                               \
+        if (!(expr)) {                                                 \
+            fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #expr); \
+            exit(1);                                                   \
+        }                                                              \
+    } while (0)
 
-static int                next_com;
-static serial_t           uarts[SERIAL_MAX];
-static mca_serial_t      *card;
+static int           next_com;
+static serial_t      uarts[SERIAL_MAX];
+static mca_serial_t *card;
 
 const device_t ns16550_device;
 
@@ -58,7 +59,7 @@ mca_add(UNUSED(uint8_t (*read)(uint16_t port, void *priv)), UNUSED(void (*write)
     return 0;
 }
 
-static int selected; /* card selected feedback */
+static int selected;   /* card selected feedback */
 static int watched[8]; /* how many handlers report each SERIAL n */
 
 static int

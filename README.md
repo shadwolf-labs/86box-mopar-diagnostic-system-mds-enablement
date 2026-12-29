@@ -212,8 +212,9 @@ Chrysler, so please do not ask for them here.
 
 I am not a skilled programmer. The code and documents were written with Claude, an AI by
 Anthropic; I supplied the idea, the hardware and the measurements from it. It has
-**not yet been reviewed by a human programmer**, which 86Box rightly asks for, so
-it has not been submitted to them.
+**not yet been reviewed by a human programmer**. 86Box accepts code written with AI
+if that is disclosed, but expects whoever submits it to maintain it. That needs
+somebody who understands it, so it has not been submitted to them.
 
 If you want to review it, improve it or bring it into 86Box, please do. See
 [where this stands](#ibm-image-adaptera-and-two-more-ps2-cards-for-86box) at the top:

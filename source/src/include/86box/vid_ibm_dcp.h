@@ -76,12 +76,12 @@ typedef struct dcp_t {
     uint32_t   rh;
     uint32_t   rl;
     uint32_t   loop;
-    uint32_t unit_done; /* when the last multiplication or division is finished */
-    int      unit_lt;   /* the signs of its operands differ */
-    int      unit_overflow; /* the quotient does not fit */
-    uint32_t delay_pc; /* where a loop with delay (A0) goes on */
-    int      delay;    /* after so many instructions */
-    uint32_t   pc; /* byte address */
+    uint32_t   unit_done;     /* when the last multiplication or division is finished */
+    int        unit_lt;       /* the signs of its operands differ */
+    int        unit_overflow; /* the quotient does not fit */
+    uint32_t   delay_pc;      /* where a loop with delay (A0) goes on */
+    int        delay;         /* after so many instructions */
+    uint32_t   pc;            /* byte address */
     uint32_t   stack[DCP_STACK_SIZE];
     uint32_t   sp;
     uint8_t    eq; /* condition state */
@@ -90,12 +90,12 @@ typedef struct dcp_t {
     uint8_t    gt;
     uint8_t    carry;
     uint8_t    overflow;
-    uint32_t   result; /* last result, for DCP_IO_SCAN */
-    int        host_busy; /* see dcp_host_busy() */
-    int        ready;   /* instructions since flag 17 was cleared */
-    uint32_t   upper;  /* upper half of the last longword loaded */
-    uint32_t   shifted; /* the operand of the last shift */
-    uint32_t   clock; /* cycles executed, free-running */
+    uint32_t   result;     /* last result, for DCP_IO_SCAN */
+    int        host_busy;  /* see dcp_host_busy() */
+    int        ready;      /* instructions since flag 17 was cleared */
+    uint32_t   upper;      /* upper half of the last longword loaded */
+    uint32_t   shifted;    /* the operand of the last shift */
+    uint32_t   clock;      /* cycles executed, free-running */
     uint32_t   store_done; /* when the last store to memory is finished */
     dcp_stop_t stop;
     dcp_bus_t  bus;

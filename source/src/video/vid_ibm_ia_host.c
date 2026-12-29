@@ -273,7 +273,7 @@ spd_read(ia_host_t *ia, uint8_t index)
                 return 0x30;
             line = (uint32_t) ((uint64_t) ia->frame_pos * ((ia->ds_reg[IA_DS_HEIGHT] & 0x7ff) + 1) / ia->frame_active);
             rgb  = &ia->palette[picture_pixel(ia, 0, line) * 3];
-            val = 0;
+            val  = 0;
             if ((rgb[0] >= rgb[2]) && (rgb[0] > 0))
                 val |= 0x04;
             if (rgb[1] > (2 * rgb[2]))
@@ -814,8 +814,8 @@ ia_host_io_write(ia_host_t *ia, uint16_t offset, uint16_t val)
                 ia->drawing_done   = 0;
                 dcp_reset(&ia->dcp);
                 memset(ia->ds_reg, 0, sizeof(ia->ds_reg));
-                ia->ds_reg[IA_DS_CONTROL] = 0x00c0; /* CARD */
-                ia->regs[IA_REG_STATUS / 2] = 0; /* an inference: the later drivers rely on it */
+                ia->ds_reg[IA_DS_CONTROL]   = 0x00c0; /* CARD */
+                ia->regs[IA_REG_STATUS / 2] = 0;      /* an inference: the later drivers rely on it */
             }
             break;
         case IA_REG_CONTROL:

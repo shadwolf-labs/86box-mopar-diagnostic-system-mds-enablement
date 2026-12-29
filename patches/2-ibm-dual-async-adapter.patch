@@ -326,10 +326,10 @@ index 27822489f..f9da72a2a 100644
          ibm_pc700_power_test.cpp
 diff --git a/tests/device/serial_board_mca_test.c b/tests/device/serial_board_mca_test.c
 new file mode 100644
-index 000000000..dc2a05a64
+index 000000000..dc52818b3
 --- /dev/null
 +++ b/tests/device/serial_board_mca_test.c
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,172 @@
 +/* IBM Dual Async Adapter/A: that the POS registers put the ports where IBM's
 +   adapter description file says. The Micro Channel
 +   and the port chip are replaced here.
@@ -342,16 +342,17 @@ index 000000000..dc2a05a64
 +
 +#include <stdio.h>
 +
-+#define CHECK(expr) do { \
-+    if (!(expr)) { \
-+        fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #expr); \
-+        exit(1); \
-+    } \
-+} while (0)
++#define CHECK(expr)                                                    \
++    do {                                                               \
++        if (!(expr)) {                                                 \
++            fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #expr); \
++            exit(1);                                                   \
++        }                                                              \
++    } while (0)
 +
-+static int                next_com;
-+static serial_t           uarts[SERIAL_MAX];
-+static mca_serial_t      *card;
++static int           next_com;
++static serial_t      uarts[SERIAL_MAX];
++static mca_serial_t *card;
 +
 +const device_t ns16550_device;
 +
@@ -390,7 +391,7 @@ index 000000000..dc2a05a64
 +    return 0;
 +}
 +
-+static int selected; /* card selected feedback */
++static int selected;   /* card selected feedback */
 +static int watched[8]; /* how many handlers report each SERIAL n */
 +
 +static int

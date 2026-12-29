@@ -10,16 +10,17 @@
 
 #include <stdio.h>
 
-#define CHECK(expr) do { \
-    if (!(expr)) { \
-        fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #expr); \
-        exit(1); \
-    } \
-} while (0)
+#define CHECK(expr)                                                    \
+    do {                                                               \
+        if (!(expr)) {                                                 \
+            fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #expr); \
+            exit(1);                                                   \
+        }                                                              \
+    } while (0)
 
 static uint16_t mapped;
 static int      selected; /* card selected feedback */
-static int      line; /* interrupt lines that are active, one bit each */
+static int      line;     /* interrupt lines that are active, one bit each */
 
 uint8_t
 mca_add(UNUSED(uint8_t (*read)(uint16_t port, void *priv)), UNUSED(void (*write)(uint16_t port, uint8_t val, void *priv)),
@@ -64,8 +65,8 @@ picint_common(uint16_t num, int level, int set, UNUSED(uint8_t *irq_state))
 }
 
 /* The time only passes in run(). */
-uint64_t tsc;
-uint64_t TIMER_USEC = 1;
+uint64_t   tsc;
+uint64_t   TIMER_USEC = 1;
 static int due;
 
 void
@@ -358,7 +359,7 @@ test_serial_poll(void)
     run();
     out(REG_DIR, 0x09);
     run();
-    CHECK(in(REG_ADSR) & ADSR_CIC);
+    CHECK(in(REG_ADSR) &ADSR_CIC);
 }
 
 static void
@@ -384,7 +385,7 @@ test_dma(void)
         CHECK(in(REG_DIR) == (0x30 + i));
         run();
     }
-    CHECK((dma_left == 0) && (in(REG_ISR3) & ISR3_DONE));
+    CHECK((dma_left == 0) && (in(REG_ISR3) &ISR3_DONE));
 
     out(REG_CMDR, CMD_RESET_FIFO);
     out(REG_STS1, CFG_IN | CFG_16BIT);
@@ -426,7 +427,7 @@ main(void)
     start();
     CHECK(line == 0);
     out(REG_IMR3, ISR3_STOP);
-    CHECK((line == (1 << 3)) && (in(REG_ISR3) & ISR3_INTR));
+    CHECK((line == (1 << 3)) && (in(REG_ISR3) &ISR3_INTR));
     gpib_mca_pos_write(0x103, 0xb0, dev);
     CHECK(line == (1 << 11));
 
