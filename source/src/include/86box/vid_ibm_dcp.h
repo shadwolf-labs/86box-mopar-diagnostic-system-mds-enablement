@@ -49,7 +49,7 @@ enum {
 
 typedef enum dcp_stop_t {
     DCP_RUNNING = 0,
-    DCP_STOP_STACK,  /* return stack over- or underflow */
+    DCP_STOP_DIVIDE, /* divided by 0; waits for the host */
     DCP_STOP_DRAWING /* waits for the drawing unit, which does not answer */
 } dcp_stop_t;
 
@@ -63,10 +63,12 @@ typedef struct dcp_bus_t {
     /* Local I/O other than the locations the core owns. */
     uint32_t (*io_read)(void *priv, uint8_t reg);
     void (*io_write)(void *priv, uint8_t reg, uint32_t val);
-    /* External branch conditions 8-15. */
+    /* External branch conditions 10-15. */
     int (*condition)(void *priv, int cond);
     /* One step of a line; diagonal is the outcome of the error test. */
     void (*line_step)(void *priv, int diagonal);
+    /* A division by 0 was begun. The card may stop the processor. */
+    void (*divided_by_zero)(void *priv);
     void *priv;
 } dcp_bus_t;
 
@@ -76,7 +78,6 @@ typedef struct dcp_t {
     uint32_t   rh;
     uint32_t   rl;
     uint32_t   loop;
-    uint32_t   unit_done;     /* when the last multiplication or division is finished */
     int        unit_lt;       /* the signs of its operands differ */
     int        unit_overflow; /* the quotient does not fit */
     uint32_t   delay_pc;      /* where a loop with delay (A0) goes on */

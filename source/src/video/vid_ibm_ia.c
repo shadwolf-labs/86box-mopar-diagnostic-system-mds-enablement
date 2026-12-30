@@ -415,7 +415,7 @@ ibm_ia_outb(uint16_t port, uint8_t val, void *priv)
 static uint8_t
 ibm_ia_rom_readb(uint32_t addr, void *priv)
 {
-    const ibm_ia_t *dev = (ibm_ia_t *) priv;
+    ibm_ia_t *dev = (ibm_ia_t *) priv;
 
     mca_feedback_set();
     cycles -= ISA_CYCLES(IA_ROM_WAIT);
@@ -425,7 +425,7 @@ ibm_ia_rom_readb(uint32_t addr, void *priv)
 static uint8_t
 ibm_ia_window_readb(uint32_t addr, void *priv)
 {
-    const ibm_ia_t *dev = (ibm_ia_t *) priv;
+    ibm_ia_t *dev = (ibm_ia_t *) priv;
 
     mca_feedback_set();
     if (ia_host_window_is_rom(&dev->host))
@@ -436,7 +436,7 @@ ibm_ia_window_readb(uint32_t addr, void *priv)
 static uint16_t
 ibm_ia_window_readw(uint32_t addr, void *priv)
 {
-    const ibm_ia_t *dev = (ibm_ia_t *) priv;
+    ibm_ia_t *dev = (ibm_ia_t *) priv;
 
     mca_feedback_set();
     if (ia_host_window_is_rom(&dev->host))

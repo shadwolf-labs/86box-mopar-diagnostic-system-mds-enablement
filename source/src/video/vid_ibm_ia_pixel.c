@@ -50,13 +50,10 @@ static uint8_t *
 locate(ia_host_t *ia, uint32_t pixel, uint32_t mode, int *bpp, int *pos)
 {
     const int shift = 3 - PIXELS_LOG2(mode);
-    uint32_t  addr  = ((pixel >> shift) ^ 1) & (IA_LOCAL_SIZE - 1);
 
     *bpp = 8 >> shift;
     *pos = 8 - *bpp - (int) ((pixel & ((1u << shift) - 1)) * *bpp);
-    if (!(ia->local_banks & (1 << (addr / IA_BANK_SIZE))))
-        return NULL;
-    return &ia->local[addr];
+    return ia_host_local(ia, (pixel >> shift) ^ 1);
 }
 
 /* The pixel under the source pointer. */
@@ -210,6 +207,15 @@ put_pixel(ia_host_t *ia, uint32_t color, uint32_t function)
         return;
 
     function &= 31;
+    /* CARD: at 1 bit some of them do not compare or limit anything. */
+    if (written != max) {
+        if ((function == 16) || (function == 20))
+            function = 5;
+        else if ((function == 24) || (function == 27))
+            function = 15;
+        else if ((function == 25) || (function == 26))
+            function -= 8;
+    }
     val = (function < 16) ? mix_logic(function, s, d) : mix_arithmetic(function, s, d, max, planes);
     /* CARD: at 1 bit the functions that halve leave the pair's high bit 0. */
     if ((written != max) && (function >= 16) && ((function & 7) >= 5))
@@ -473,8 +479,9 @@ ia_pixel_command(ia_host_t *ia, uint8_t reg, uint32_t val)
             return 4 + ((((count << PIXELS_LOG2(ia->dcp_io[IA_PIX_SRC_MODE])) / 8) + 1) / 4); /* CARD */
         default:                                                                              /* CARD: 70-73, 7A, 7B, 7E and 7F make the processor hang until
                                                                                                  the PC resets it; no software is known to use them */
-            ia->dcp.stop      = DCP_STOP_DRAWING;
-            ia->drawing_stuck = 2;
+            ia->drawing_hung  = 1;
+            ia->local_last[0] = 0; /* CARD: what the PC reads after the reset */
+            ia->local_last[1] = 0;
             break;
     }
     return drawing_time(ia, count);

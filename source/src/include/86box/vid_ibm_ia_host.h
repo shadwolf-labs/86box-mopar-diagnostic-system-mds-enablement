@@ -36,18 +36,21 @@
 /* I/O registers, as offsets from the base selected in POS register 3. All
    are accessed as words. "Name" is ours unless a source is given. */
 enum {
-    IA_REG_MODE      = 0x00, /* bit 1 selects instruction RAM in the window */
-    IA_REG_WINDOW0   = 0x02, /* first and last 4 KB of the window in the PC's */
-    IA_REG_WINDOW1   = 0x04, /* memory, as address >> 12 */
-    IA_REG_PAGE      = 0x06, /* 4 KB page seen through the (first part of the) window */
-    IA_REG_STATUS    = 0x08, /* interrupt status, write 1 to clear */
-    IA_REG_ENABLE    = 0x0a, /* interrupt enable */
-    IA_REG_CONTROL   = 0x0c, /* processor control */
-    IA_REG_RESET     = 0x1e, /* bit 0 holds the processor and display in reset */
-    IA_REG_SPD_DATA  = 0x20, /* the registers of the SPD chip */
-    IA_REG_SPD_INDEX = 0x22,
-    IA_REG_INDEX     = 0x28, /* the registers of the DS chip; reads its status */
-    IA_REG_DATA      = 0x2a
+    IA_REG_MODE       = 0x00, /* bit 1 selects instruction RAM in the window */
+    IA_REG_WINDOW0    = 0x02, /* first and last 4 KB of the window in the PC's */
+    IA_REG_WINDOW1    = 0x04, /* memory, as address >> 12 */
+    IA_REG_PAGE       = 0x06, /* 4 KB page seen through the (first part of the) window */
+    IA_REG_STATUS     = 0x08, /* interrupt status, write 1 to clear */
+    IA_REG_ENABLE     = 0x0a, /* interrupt enable */
+    IA_REG_CONTROL    = 0x0c, /* processor control */
+    IA_REG_PC         = 0x10, /* reads the processor's program address, in bytes */
+    IA_REG_RESET      = 0x1e, /* bit 0 holds the processor and display in reset */
+    IA_REG_SPD_DATA   = 0x20, /* the registers of the SPD chip */
+    IA_REG_SPD_INDEX  = 0x22,
+    IA_REG_MEMORY_BUS = 0x24, /* DRV: 82h; its purpose is not known */
+    IA_REG_MEMORY     = 0x26, /* 3 switches card memory on after a reset */
+    IA_REG_INDEX      = 0x28, /* the registers of the DS chip; reads its status */
+    IA_REG_DATA       = 0x2a
 };
 
 /* Window mode. CARD: all but bit 1, which is from DRV. */
@@ -60,7 +63,7 @@ enum {
 #define IA_MODE_BANK_SHIFT 7      /* the bank of the ROM, where no memory shows */
 #define IA_MODE_NO_ROM     0x0040 /* the ROM's upper banks do not show */
 #define IA_STATUS_DCP      0x0001 /* request from the display processor */
-#define IA_STATUS_WATCH    0x0004 /* DRV: a watched port of the PC was used */
+#define IA_STATUS_DIVIDE   0x0004 /* CARD: the processor stopped after dividing by 0 */
 #define IA_CONTROL_ATTN    0x0002 /* attention to the display processor */
 #define IA_CONTROL_HALT    0x0004
 #define IA_CONTROL_RUN     0x0008 /* reads back 1 while the processor runs */
@@ -99,7 +102,7 @@ enum {
 #define IA_DS_CONTROL         15
 #define IA_DS_MODE_DOUBLED    0x0008 /* every line is shown twice */
 #define IA_DS_MODE_INTERLACED 0x0010
-#define IA_DS_CONTROL_OWN     0x2000 /* 0: the VGA picture is passed through */
+#define IA_DS_CONTROL_OWN     0x3000 /* none: the VGA picture is passed through. DRV: 1000h for 640x480, 2000h for the other modes */
 #define IA_DS_CONTROL_INVERT  0x0010 /* VGA blanking reads 1 while blanked */
 
 /* SPD registers. */
@@ -139,8 +142,10 @@ typedef struct ia_host_t {
     dcp_t    dcp;
     uint32_t dcp_io[DCP_IO_SIZE]; /* pixel, CRT controller and SPD registers */
     uint32_t run_first;           /* where in pixel_run the fetched pixels start */
-    uint16_t local_last;          /* the last halfword of local memory moved */
-    uint8_t  drawing_stuck;       /* resets until a hanging command is over */
+    uint8_t  local_last[2];       /* the last halfword that crossed the data lines */
+    uint8_t  code_last[2];        /* the same of the instruction RAM */
+    uint8_t  memory_on;           /* card memory answers */
+    uint8_t  drawing_hung;        /* a drawing command that never ends was given */
     uint8_t *pair_byte;           /* the last 1-bit pixel's byte, during a command */
     uint8_t  pair_old;            /* and what was in it before the command */
     uint32_t run_size;            /* size of the copy buffer in pixels */
@@ -206,8 +211,8 @@ extern void ia_host_watch(ia_host_t *ia, uint16_t port);
 /* The window; offset is 0 to FFFh, or 1FFFh if it is 8 KB. Which part of card memory it shows is
    set by IA_REG_MODE and IA_REG_PAGE. */
 extern int     ia_host_window_is_rom(const ia_host_t *ia);
-extern uint8_t ia_host_window_read(const ia_host_t *ia, uint32_t offset);
-extern uint8_t ia_host_window_readb(const ia_host_t *ia, uint32_t offset);
+extern uint8_t ia_host_window_read(ia_host_t *ia, uint32_t offset);
+extern uint8_t ia_host_window_readb(ia_host_t *ia, uint32_t offset);
 extern void    ia_host_window_write(ia_host_t *ia, uint32_t offset, uint8_t val);
 /* POS[1] x00001xx in the ADF: neither ROM nor window. */
 extern int ia_host_rom_disabled(const ia_host_t *ia);
@@ -223,7 +228,8 @@ extern void ia_host_run(ia_host_t *ia, int count);
 extern void ia_host_capture_line(ia_host_t *ia, uint32_t pixels);
 
 /* Set interrupt status bits, and whether an enabled one is set. */
-extern void ia_host_raise(ia_host_t *ia, uint16_t bits);
-extern int  ia_host_irq(const ia_host_t *ia);
+extern uint8_t *ia_host_local(ia_host_t *ia, uint32_t addr);
+extern void     ia_host_raise(ia_host_t *ia, uint16_t bits);
+extern int      ia_host_irq(const ia_host_t *ia);
 
 #endif /*VIDEO_IBM_IA_HOST_H*/

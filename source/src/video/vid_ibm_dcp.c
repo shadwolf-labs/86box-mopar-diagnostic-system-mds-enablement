@@ -57,12 +57,6 @@
 
 #define FLAG_BIT(n) (1u << (n))
 
-/* Until when a product or quotient is taken to be awaited. The time itself has
-   not been measured. */
-#ifndef DCP_UNIT_CYCLES
-#    define DCP_UNIT_CYCLES 34
-#endif
-
 static uint32_t
 sext(uint32_t val, int bits)
 {
@@ -122,24 +116,22 @@ set_fixed(dcp_t *dcp)
     dcp->neg = dcp->lt = 1;
 }
 
+/* The return stack is a ring. CARD: after 200 calls the last 128 can be returned
+   from, and then again the same ones. The program of IBM's later drivers needs
+   this: when a command arrives it drops all the calls it is in, without returning
+   from them. */
 static void
 push(dcp_t *dcp, uint32_t val)
 {
-    if (dcp->sp >= DCP_STACK_SIZE) {
-        dcp->stop = DCP_STOP_STACK;
-        return;
-    }
-    dcp->stack[dcp->sp++] = val;
+    dcp->stack[dcp->sp] = val;
+    dcp->sp             = (dcp->sp + 1) % DCP_STACK_SIZE;
 }
 
 static uint32_t
 pop(dcp_t *dcp)
 {
-    if (dcp->sp == 0) {
-        dcp->stop = DCP_STOP_STACK;
-        return dcp->pc;
-    }
-    return dcp->stack[--dcp->sp];
+    dcp->sp = (dcp->sp + DCP_STACK_SIZE - 1) % DCP_STACK_SIZE;
+    return dcp->stack[dcp->sp];
 }
 
 /* Whether condition cond holds. Bit numbers are those in branch instructions. */
@@ -166,6 +158,10 @@ condition(dcp_t *dcp, int cond)
             return dcp->gt;
         case 7:
             return 1;
+        case 8: /* unsigned comparison: lower. CARD: not if the result is 0 */
+            return dcp->carry && !dcp->eq;
+        case 9: /* higher */
+            return !dcp->carry && !dcp->eq;
         default:
             return dcp->bus.condition(dcp->bus.priv, cond);
     }
@@ -484,7 +480,6 @@ op_multiply(dcp_t *dcp, int row, int r, int s)
     const uint32_t a   = dcp->r[r];
     uint64_t       p;
 
-    dcp->unit_done     = dcp->clock + DCP_UNIT_CYCLES;
     dcp->unit_lt       = (a ^ val) >> 31;
     dcp->unit_overflow = 0;
 
@@ -494,6 +489,7 @@ op_multiply(dcp_t *dcp, int row, int r, int s)
             if (a == 0) { /* CARD: dividing by 0 returns the dividend */
                 dcp->rl = val;
                 dcp->rh = 0;
+                dcp->bus.divided_by_zero(dcp->bus.priv);
             } else if (row == 0)
                 divide_signed(dcp, (uint32_t) ((int32_t) val >> 31), val, a);
             else
@@ -504,6 +500,7 @@ op_multiply(dcp_t *dcp, int row, int r, int s)
             if (a == 0) { /* CARD: the remainder is 0 for a negative dividend */
                 dcp->rh = ((row == 2) && (hi >> 31)) ? 0 : lo;
                 dcp->rl = hi;
+                dcp->bus.divided_by_zero(dcp->bus.priv);
             } else if (row == 2)
                 divide_signed(dcp, hi, lo, a);
             else
@@ -862,11 +859,11 @@ execute(dcp_t *dcp, uint16_t op)
                 dcp->r[r] = io_read(dcp, (op >> 4) & 127);
             if (!(op & 0x0800)) {
                 set_result(dcp, dcp->r[r]);
-                /* CARD: if the program had to wait for a product or quotient,
+                /* CARD: after a product or quotient is read, at once or later,
                    conditions 0, 5 and 6 are those of the operation: whether it
                    did not fit, and whether the signs of its operands differ
                    (also if it is unsigned), allowing for overflow as usual. */
-                if ((((op >> 4) & 126) == DCP_IO_RH) && ((int32_t) (dcp->unit_done - dcp->clock) > 0)) {
+                if (((op >> 4) & 126) == DCP_IO_RH) {
                     dcp->overflow = dcp->unit_overflow;
                     dcp->lt       = dcp->unit_lt ^ dcp->unit_overflow;
                     dcp->gt       = !dcp->lt;

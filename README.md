@@ -12,16 +12,14 @@ IBM PS/2 that it does not have yet:**
 They are three separate patches. Each adds new files and only lists itself in
 the existing ones; nothing 86Box already does is changed.
 
-> **Where this stands (28 December 2026): very close.** The Image Adapter/A now
-> gives the same answer as my real card in 3,520 of 3,535 cases of the newest and
-> hardest test (99.6%), and the MDS runs. One thing that matters is still open: how
-> the card tells the PC that the VGA's colors have changed. IBM's display drivers
-> for Windows, OS/2 and AIX appear to stop there.
+> **Where this stands (30 December 2026).** The MDS runs. IBM's own display drivers
+> for DOS, Windows 3.1 and OS/2 1.3 now run too: the palette signal that stopped
+> them was measured on the real card on 29 December and is now understood. The Image
+> Adapter/A gives the same answer as my real card in 3,521 of 3,535 cases of the
+> largest test (99.6%).
 >
-> The next test on the real card is planned for 29 December 2026 and measures
-> exactly that. **The goal is full compatibility within days**, so if you are
-> thinking of taking this on, please read [what is left](#what-is-left) first. The
-> code is still changing, and it may pay to wait for that result.
+> What is still open is small and listed under [what is left](#what-is-left). One more
+> test on the real card is ready for it.
 
 ## Why this exists
 
@@ -81,13 +79,20 @@ have one of these manuals, please open an issue.** It could settle what is left.
 | Software | |
 |---|---|
 | The MDS, with the DOS driver it came with (AI 1.03) | Works |
-| IBM's later DOS driver, version 2.10 | Starts, and shows the DOS screen through the card |
-| Windows 3.1 on the VGA picture, passed through the card | Works |
-| Windows 3.1 with IBM's display driver 2.10 | **Not yet.** It stops while loading |
-| OS/2 1.3 and AIX PS/2 1.3 on the VGA picture, passed through the card | Works |
-| OS/2 1.3 with IBM's display driver 2.01 | **Not yet.** It finds the card, then stops while starting |
-| AIX PS/2 1.3 with IBM's display driver 1.2.1 | **Not yet.** It finds the card, then stops while starting |
+| IBM's later DOS driver, version 2.10 | Works |
+| Windows 3.1 with IBM's display driver 2.10 | Works: starts, shows its desktop |
+| OS/2 1.3 with IBM's display driver 2.01 | Works: starts, shows its desktop |
+| AIX PS/2 1.3 with IBM's display driver 1.2.1 | Starts up to the login prompt, **with wrong colors** |
+| Windows 3.1, OS/2 1.3 and AIX on the VGA picture, passed through the card | Works |
 | OS/2 2.x and AutoCAD drivers | Not tried |
+
+Windows 3.1 with IBM's driver, on a color monitor:
+
+![Windows 3.1 with IBM's driver for the card](screenshots/windows-31.png)
+
+OS/2 1.3 with IBM's driver, at 1600x1200 on the MDS's kind of monochrome monitor (picture reduced):
+
+![OS/2 1.3 with IBM's driver for the card](screenshots/os2-13.png)
 
 If you have software for this card, please try it and open an issue here with
 what happens.
@@ -99,10 +104,10 @@ answers compared:
 
 | | Same as the real card |
 |---|---|
-| **Image Adapter/A, newest test (28 December 2026)** | **3,520 of 3,535** |
+| **Image Adapter/A, largest test (28 December 2026)** | **3,521 of 3,535** |
 | - memory window and program memory | 261 of 261 |
 | - calculations, loads, stores and jumps | 2,727 of 2,733 |
-| - long random series of instructions | 159 of 165 |
+| - long random series of instructions | 160 of 165 |
 | - random drawings | 128 of 130 |
 | - palette flags and picture checksums | 245 of 246 |
 | - undocumented instructions (not in the total) | 123 of 123 |
@@ -112,13 +117,14 @@ answers compared:
 | - multiply and divide | 216 of 216 |
 | - single processor instructions | 1,926 of 1,952 |
 | - speed of 99 small programs | 97 within 2% |
+| - conditions 8 to 12 and 14, after many instructions (29 December 2026) | 2,016 of 2,016 |
 | **MC-GPIB** | |
 | - earlier tests, all answers | 3,229 of 3,248 |
 | - the cart test of 27 December 2026 | 303 of 303 |
 | **Dual Async Adapter/A** | |
 | - the cart test of 27 December 2026 | 798 of 839 |
 
-Of the 15 cases left in the newest display card test, six are ones where the real
+Of the 14 cases left in the largest display card test, six are ones where the real
 card itself seems to give a different answer from one try to the next, and two look
 like bad readings. Another 115 random series are not in the total, because they
 start a multiplication or division while another is running. The real card then
@@ -130,24 +136,30 @@ card uses unchanged: an interrupt that is lost when it is switched on in an unus
 order, short characters in loopback, and some status values after a break or a
 reset. See [how-it-works.md](docs/how-it-works.md#the-serial-card).
 
-These numbers cover what was tested, and the newest test was aimed at the weak
+These numbers cover what was tested, and the largest test was aimed at the weak
 spots. They do not mean that 99.6% of everything the card can do is right.
 
 The differences are explained in [hardware-notes.md](docs/hardware-notes.md) and
 [how-it-works.md](docs/how-it-works.md). The test programs, with source, are in
-[`hardware-test/`](hardware-test), with the results of the GPIB card and of two
-of the display card tests. The newest display test and its results will be added
-with those of the next one.
+[`hardware-test/`](hardware-test), with the results of the GPIB card and of five
+of the display card tests.
 
 ### What is left
 
-1. **The palette signal**, described above. After that, IBM's Windows, OS/2 and AIX
-   drivers have to be tried again; they may show something else.
-2. **Overlapping multiplications and divisions.** No software is known to do this.
-3. **One calculating mix with 1-bit pixels**, of which there is a single
-   measurement. No software is known to use it.
+1. **AIX's colors.** AIX reads the VGA's palette in an unusual order, and gets it back
+   shifted by one color. That may be a fault in 86Box's VGA and not in this card. It
+   has to be compared with the real computer first.
+2. **Some mixes with 1-bit pixels.** The card treats calculating mixes in a way of its
+   own there. Most follow a known rule now, some (17 to 19, 21 to 23, 29 to 31) do not.
+   No software is known to use them.
+3. **Overlapping multiplications and divisions.** No software is known to do this.
+4. **Two registers**: what writing a value other than 0 to PC register 0Eh does (it
+   seems to be for debugging), and what bit 3 of the status register means.
+5. **IBM's driver 2.10 on the real cart.** It works in the emulator, but the real cart's
+   picture stayed black with it, and the reason is not known. The MDS uses an older
+   driver, which works on both.
 
-All three are measured by the test planned for 29 December.
+A test for these is ready to be run on the real card.
 
 **Not emulated:** the printer and scanner daughtercard of the Image Adapter/A,
 and its versions with 2 MB of video memory. **Not tested:** anything connected to the serial ports, and
@@ -183,7 +195,7 @@ git apply 2-ibm-dual-async-adapter.patch
 git apply 3-ni-mc-gpib.patch
 ```
 
-They also apply to 86Box as of 29 December 2026 (`64c2e1b00`). Then build it as
+They also apply to 86Box as of 30 December 2026 (`59ecb8ba9`). Then build it as
 [86Box's documentation](https://86box.readthedocs.io/) describes.
 
 The Image Adapter/A needs a copy of its ROM (16 KB) as

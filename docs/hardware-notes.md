@@ -36,7 +36,8 @@ ardent-tool.com/video/Image.html (photos and part list).
 | Mixes, color compare, other pixel sizes | 244 of 244 |
 | Single processor instructions | 1,926 of 1,952 |
 | Multiply and divide | 216 of 216 |
-| **Test of 28 December 2026** (below) | 3,520 of 3,535 |
+| **Test of 28 December 2026** (below) | 3,521 of 3,535 |
+| Conditions 8 to 12 and 14 after many instructions (29 December 2026) | 2,016 of 2,016 |
 | Checksums of the displayed picture | 37 of 39, but only 3 different values among them; also the six in the ROM |
 | Frame rates | 8 modes, within 0.1% |
 | Instruction and memory timing | within 3%; long drawing commands within 10%, the shortest 35% slow |
@@ -67,7 +68,7 @@ IBM's program uses none of these.
 | Instructions on random values | 1,550 of 1,550 |
 | Loads and stores, every form and alignment | 1,124 of 1,130 |
 | Jumps, calls, loops | 53 of 53 |
-| Random series of instructions | 159 of 165 |
+| Random series of instructions | 160 of 165 |
 | Random drawings | 128 of 130 |
 | Checksums of pictures | 79 of 80 |
 | Undocumented instruction words (not in the total) | 123 of 123 |
@@ -78,7 +79,7 @@ What differs:
   with an offset or a 32-bit address, for one of ten values each. There the real
   card gives both or neither of the two, which exclude each other; as each condition
   is read in a run of its own, they seem to change from one run to the next.
-- The six random series were not explained one by one. Most use conditions 5 or 6.
+- The five random series were not explained one by one. Most use conditions 5 or 6.
 - One checksum does not agree with the card's own other checksums, which add up
   (it is linear); the emulated value does. One drawing reads back as if shifted.
   Both are taken to be bad readings.
@@ -106,10 +107,50 @@ What it taught, now in the source:
 - At 1 bit per pixel the card calculates and compares with pairs of pixels.
 - Reading a memory bank that is not fitted returns the last halfword that crossed
   the bus.
-- Drawing commands 70-73, 7A, 7B, 7E and 7F stop the processor. The card's memory
-  then reads as 0 for the PC, even after one reset.
+- Drawing commands 70-73, 7A, 7B, 7E and 7F never finish. See the next section.
 - Flags 17, 19 and 21 each interrupt the processor if the next higher flag and
   flag 16 are set. Flags 23 and 24 do not exist.
+
+### The tests of 29 December 2026
+
+Two more diskettes (`hardware-test/tenth-test` and `eleventh-test`). What they
+taught, now in the source:
+
+- **Bit 2 of the status register (value 4) means "divided by zero".** If the bit is
+  enabled in register 0Ah, a division by zero stops the processor, sets the bit and
+  interrupts the PC (IRQ 9). The PC clears it with 08h = 4 and lets the processor go
+  on with 0Ch = 8. Seen with the instructions 25xx, 29xx and 2Dxx. IBM's later card
+  programs divide by zero on purpose, to call the PC, for example when the VGA's
+  colors have changed. This is the "palette signal" that was looked for; the
+  earlier model, which made it from flags 17 and 19, was wrong and is gone.
+- The PC is interrupted while a status bit and its enable bit are both set.
+- Condition 8 is "lower" and condition 9 "higher" for numbers without a sign.
+  Condition 10 is "message not taken by the PC yet", 11 and 12 are always true, 14 is
+  never true, 13 and 15 are blanking and vertical sync of the VGA picture.
+- Return addresses are kept in a ring of 128 entries. More calls than that
+  overwrite the oldest.
+- A4 and A6 both go to the address in a register; only A6 leaves a return address.
+- A reset (1Eh) switches the card memory off for the PC. Writing 3 to register 26h
+  switches it on again, with its contents unchanged. While it is off, reads give the
+  last halfword that crossed the bus.
+- Bit 7 of the code page selects a second half of the instruction RAM, which is
+  not fitted.
+- Register 10h reads the processor's program address, in bytes.
+- A drawing command that never finishes stops the processor only when it next
+  accesses a drawing register.
+- With 1-bit pixels, mixes 16 and 20 give the source, 24 and 27 give 1, and 25 and
+  26 are the same as 17 and 18.
+- Writing to a port of the processor right after certain port accesses froze the
+  real PC. The emulator does not imitate that.
+
+Not explained yet: writing a value other than 0 to register 0Eh stops the processor
+in some way, probably for debugging.
+
+**IBM's driver 2.10 on the real cart.** The third test diskette loaded it, and the
+picture stayed black. The card's program had stopped at an early point, and the
+status register read 9. Its bit 3 has never been seen in the emulator, and its meaning
+is not known. The driver works in the emulator, so this is a difference that is still
+open. A test that records what the driver does to the card's ports is ready.
 
 ## Not emulated
 
@@ -128,41 +169,32 @@ measured on a real card** then; what has been since is marked:
 - The display status has more bits than vertical blanking (13): horizontal
   sync (11), vertical sync (12), horizontal blanking (14) and the field of an
   interlaced picture (15). *Measured since.*
-- Instruction A4 jumps to the address in a register, as A6 calls it.
+- Instruction A4 jumps to the address in a register, as A6 calls it. *Measured
+  since.*
+- Bit 1000h of the display control register also selects the card's own picture. The
+  drivers use it for 640x480. Not measured.
 - The card can watch ports of the PC. The program has it watch the VGA palette
-  (3C8h and 3C9h). *Measured:* an access sets flag 19 of the processor, and nothing
-  is raised at the PC while its interrupts are off. **Not measured:** what makes
-  bit 2 of the PC's status register appear. The source now has it present while
-  flags 19 and 17 are both set and the bit is enabled. That is a guess.
+  (3C8h and 3C9h). *Measured:* an access sets flag 19 of the processor. The program
+  then calls the PC by dividing by zero (see above).
 - A reset clears the status register. *Measured since.*
 
-With these, the driver starts and shows the DOS screen. Its Windows display
-driver then loads a second program into the card at address 0, over the one that
-is running, and everything stops. The program that is running gave that address,
-so something that it relies on is still emulated wrongly. That is as far as this
-has got.
+With these and the results of 29 December, the DOS driver, the Windows 3.1 driver
+(2.10) and the OS/2 1.3 driver (2.01) run, unmodified. With a
+color monitor (ID 14) they show 640x480; OS/2 was also run with the large
+monochrome monitor of the MDS (ID 7), at 1600x1200.
 
-The drivers for OS/2 1.3 (version 2.01) and AIX (version 1.2.1) were tried
-too:
-
-- **AIX stops at the same step as Windows.** The first program it adds, for the
-  VGA picture, is given address 4400h. The second, "XWindowsLink", is given
-  address 0, and card memory that overlaps the first one's. So the program that
-  is running loses track of the memory it has handed out.
-- **OS/2 stops earlier, at the palette interrupt.**
-
-All three were tried again on 28 December 2026 with everything above corrected, and
-stop in the same places. Several rules for the palette interrupt were tried. Each
-helps one driver and stops another, so it has to be measured on a real card. A test
-for that is ready.
+**AIX** (driver 1.2.1) starts up to its login prompt, with wrong colors. It
+writes 0 to 3C7h, then 0 to 3C8h, and then reads 768 bytes from 3C9h. 86Box's VGA
+answers that beginning with the last color, so every color is one place off.
+Whether a real VGA does the same is not known; it will be measured.
 
 IBM's license for these drivers forbids disassembling them, so please look only
 at what they do to the card. For the record, what was looked at here beyond
 that: the instruction words the emulator did not know, a count of the kinds of
 instruction used, the emulated processor's registers at the points where it
 stopped, when it changed its flags, and what it wrote to the drawing registers and
-to the card memory through which it talks to the PC. The program was not
-disassembled.
+to the card memory through which it talks to the PC: the request number, a marker
+and the colors it hands over. The programs were not disassembled.
 
 ## What the Mopar Diagnostic System needs
 

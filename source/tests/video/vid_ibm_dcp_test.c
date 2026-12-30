@@ -63,6 +63,15 @@ t_io_write(void *priv, uint8_t reg, uint32_t val)
     (void) val;
 }
 
+static int zero_divisions;
+
+static void
+t_divided_by_zero(void *priv)
+{
+    (void) priv;
+    zero_divisions++;
+}
+
 static int
 t_condition(void *priv, int cond)
 {
@@ -115,13 +124,14 @@ main(void)
     int   failures = 0;
 
     memset(&dcp, 0, sizeof(dcp));
-    dcp.bus.fetch     = t_fetch;
-    dcp.bus.read      = t_read;
-    dcp.bus.write     = t_write;
-    dcp.bus.io_read   = t_io_read;
-    dcp.bus.io_write  = t_io_write;
-    dcp.bus.condition = t_condition;
-    dcp.bus.line_step = t_line_step;
+    dcp.bus.fetch           = t_fetch;
+    dcp.bus.read            = t_read;
+    dcp.bus.write           = t_write;
+    dcp.bus.io_read         = t_io_read;
+    dcp.bus.io_write        = t_io_write;
+    dcp.bus.condition       = t_condition;
+    dcp.bus.divided_by_zero = t_divided_by_zero;
+    dcp.bus.line_step       = t_line_step;
 
     for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
         dcp_reset(&dcp);

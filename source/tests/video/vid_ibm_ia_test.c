@@ -76,7 +76,7 @@ test_window(ia_host_t *ia)
 
     ia_host_io_write(ia, IA_REG_PAGE, 0x100); /* bank 1 is not fitted */
     ia_host_window_write(ia, 0x1000, 0x12);
-    CHECK(ia_host_window_read(ia, 0x1000) == 0xff);
+    CHECK(ia_host_window_read(ia, 0x1000) == ia->local_last[0]);
 }
 
 static void
@@ -176,13 +176,47 @@ test_watch(ia_host_t *ia)
     CHECK(ia->dcp.flags == DCP_FLAG_WATCH);
     ia->dcp.flags |= DCP_FLAG_READY;
     CHECK(ia_host_io_read(ia, IA_REG_STATUS) == 0);
-    ia_host_io_write(ia, IA_REG_ENABLE, IA_STATUS_WATCH);
-    CHECK(ia_host_io_read(ia, IA_REG_STATUS) == IA_STATUS_WATCH);
-    ia->dcp.flags &= ~DCP_FLAG_WATCH;
-    CHECK(ia_host_io_read(ia, IA_REG_STATUS) == 0);
+    ia_host_io_write(ia, IA_REG_ENABLE, 0xffff);
+    CHECK((ia_host_io_read(ia, IA_REG_STATUS) == 0) && !ia_host_irq(ia)); /* the PC hears nothing of it */
     ia_host_io_write(ia, IA_REG_ENABLE, 0);
+    ia->dcp.flags           = 0;
     ia->dcp_io[IA_IO_WATCH] = 0;
     ia->running             = 0;
+}
+
+/* A division by 0 stops the processor and interrupts the PC, if it wants that. */
+static void
+test_divide(ia_host_t *ia)
+{
+    static const uint16_t code[] = { 0x2521, 0x0013, 0xc7ff, 0xe7ff }; /* r2 / r1, r3 += 1, stay */
+
+    ia_host_io_write(ia, IA_REG_CONTROL, IA_CONTROL_HALT);
+    for (int enabled = 0; enabled < 2; enabled++) {
+        ia_host_io_write(ia, IA_REG_RESET, 1);
+        for (int i = 0; i < 4; i++) {
+            ia->code[i * 2]     = code[i] & 0xff;
+            ia->code[i * 2 + 1] = code[i] >> 8;
+        }
+        ia->dcp.r[1] = 0;
+        ia->dcp.r[2] = 7;
+        ia->dcp.r[3] = 0;
+        ia_host_io_write(ia, IA_REG_ENABLE, enabled ? IA_STATUS_DIVIDE : 0);
+        ia_host_io_write(ia, IA_REG_CONTROL, IA_CONTROL_RUN);
+        ia_host_run(ia, 200);
+        CHECK(ia->dcp.r[3] == (uint32_t) !enabled);
+        CHECK(ia_host_io_read(ia, IA_REG_STATUS) == (enabled ? IA_STATUS_DIVIDE : 0));
+        CHECK(ia_host_irq(ia) == enabled);
+    }
+    ia_host_io_write(ia, IA_REG_STATUS, IA_STATUS_DIVIDE);
+    CHECK(!ia_host_irq(ia));
+    ia_host_run(ia, 200);
+    CHECK(ia->dcp.r[3] == 0); /* it still waits */
+    ia_host_io_write(ia, IA_REG_CONTROL, IA_CONTROL_RUN);
+    ia_host_run(ia, 200);
+    CHECK(ia->dcp.r[3] == 1);
+    ia_host_io_write(ia, IA_REG_CONTROL, IA_CONTROL_HALT);
+    ia_host_io_write(ia, IA_REG_ENABLE, 0);
+    ia_host_io_write(ia, IA_REG_MEMORY, 3);
 }
 
 /* The display registers, reached from the PC side. */
@@ -383,11 +417,14 @@ test_drawing(ia_host_t *ia)
 
     /* CARD: this command never ends */
     ia_pixel_command(ia, 0x7b, 0);
+    ia->dcp.bus.io_read(ia, IA_PIX_DST); /* the processor stops when it wants something more */
     CHECK(ia->dcp.stop == DCP_STOP_DRAWING);
+    ia_host_io_write(ia, IA_REG_CONTROL, IA_CONTROL_HALT | IA_CONTROL_RUN);
+    CHECK(ia_host_io_read(ia, IA_REG_CONTROL) == (IA_CONTROL_HALT | IA_CONTROL_RUN));
     ia_host_io_write(ia, IA_REG_RESET, 1);
-    CHECK((ia->dcp.stop == DCP_RUNNING) && ia->drawing_stuck);
-    ia_host_io_write(ia, IA_REG_RESET, 1);
-    CHECK(!ia->drawing_stuck);
+    CHECK(ia->dcp.stop == DCP_RUNNING);
+    CHECK(ia_host_io_read(ia, IA_REG_CONTROL) == 0);
+    ia_host_io_write(ia, IA_REG_MEMORY, 3);
 
     /* CARD: a run longer than the buffer of 64 bytes replaces its beginning */
     for (int i = 0; i < 256; i++)
@@ -409,6 +446,7 @@ main(void)
 
     if (!ia_host_init(&ia, 0x01))
         return 1;
+    ia_host_io_write(&ia, IA_REG_MEMORY, 3);
     ia_pixel_command(&ia, 0x79, 0xffff); /* safe before anything was fetched */
     test_pos(&ia);
     test_window(&ia);
@@ -416,6 +454,7 @@ main(void)
     test_rom(&ia);
     test_wide_window(&ia);
     test_watch(&ia);
+    test_divide(&ia);
     test_index_step(&ia);
     test_display(&ia);
     test_drawing(&ia);
