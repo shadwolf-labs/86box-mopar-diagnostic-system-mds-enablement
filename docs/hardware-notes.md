@@ -180,8 +180,8 @@ measured on a real card** then; what has been since is marked:
 
 With these and the results of 29 December, the DOS driver, the Windows 3.1 driver
 (2.10) and the OS/2 1.3 driver (2.01) run, unmodified. With a
-color monitor (ID 14) they show 640x480; OS/2 was also run with the large
-monochrome monitor of the MDS (ID 7), at 1600x1200.
+color monitor (ID 14) they show 640x480. Both systems were also run with the large
+monochrome monitor of the MDS (ID 7), OS/2 at 1600x1200.
 
 **AIX** (driver 1.2.1) starts up to its login prompt, with wrong colors. It
 writes 0 to 3C7h, then 0 to 3C8h, and then reads 768 bytes from 3C9h. 86Box's VGA
