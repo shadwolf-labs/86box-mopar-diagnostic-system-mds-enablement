@@ -167,7 +167,9 @@ taught, now in the source:
   changes no register, but works out signed comparison again.
 - Reading registers that do not exist sets bit 3 of the status register. Which of them
   do it is not known yet, so the emulator leaves it out.
-- The real VGA gives AIX's order of palette accesses the same answer as 86Box's.
+- If 3C7h and then 3C8h are written, both the real VGA and 86Box's begin reading the
+  palette one color too early. Which color the real one puts first is not known: all
+  that it could have been were black in this test.
 - 4 of 135 checksums differ, each for a picture whose other checksums agree. They
   are taken to be bad readings.
 
@@ -216,7 +218,9 @@ monochrome monitor of the MDS (ID 7), OS/2 at 1600x1200.
 **AIX** (driver 1.2.1) starts up to its login prompt, with wrong colors. It
 writes 0 to 3C7h, then 0 to 3C8h, and then reads 768 bytes from 3C9h. 86Box's VGA
 answers that beginning with the last color, so every color is one place off.
-A real VGA does the same (measured on 30 December), so that is not the reason.
+A real VGA is one place off as well (measured on 30 December), but may begin with
+another color; that will be measured. AIX first asks port 3C7h whether the VGA is
+being read or written. The opposite answer makes no difference to the colors.
 
 IBM's license for these drivers forbids disassembling them, so please look only
 at what they do to the card. For the record, what was looked at here beyond

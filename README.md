@@ -147,10 +147,11 @@ of the display card tests.
 
 ### What is left
 
-1. **AIX's colors.** AIX starts, but its colors are wrong, and the cause is not known.
-   It reads the VGA's palette in an unusual order. An earlier version of this page
-   suspected 86Box's VGA; the real computer was measured since, and gives the same
-   answer as 86Box.
+1. **AIX's colors.** AIX starts, but its colors are wrong. It loads the right ones into
+   the card, then reads them back from the VGA, one place off, and loads those. The
+   VGA of the real computer is one place off in the same way, so a part of this may
+   be AIX's own doing. Which color the real VGA gives first, and so what the
+   background should be, is not known yet. 86Box gives the last of the 256.
 2. **IBM's driver 2.10 on the real card.** It works in the emulator. On the real cart
    it has only run up to the point where it loads its files from drive C:, which the
    test diskette did not provide. Up to there, everything it does to the card's
@@ -160,7 +161,7 @@ of the display card tests.
    (condition 12), which registers set bit 3 of the status register, and a few
    ports whose use freezes the real computer.
 
-One more test, for 2 and 4, is ready to be run on the real card.
+One more test, for 1, 2 and 4, is ready to be run on the real card.
 
 **Not emulated:** the printer and scanner daughtercard of the Image Adapter/A,
 and its versions with 2 MB of video memory. **Not tested:** anything connected to the serial ports, and
