@@ -44,7 +44,7 @@ enum {
     IA_REG_ENABLE     = 0x0a, /* interrupt enable */
     IA_REG_CONTROL    = 0x0c, /* processor control */
     IA_REG_PC_HIGH    = 0x0e, /* the processor's program address in bytes: bits 16-19 */
-    IA_REG_PC         = 0x10, /* and bits 0-15. Writing either sets all of it */
+    IA_REG_PC         = 0x10, /* and bits 0-15 */
     IA_REG_RESET      = 0x1e, /* bit 0 holds the processor and display in reset */
     IA_REG_SPD_DATA   = 0x20, /* the registers of the SPD chip */
     IA_REG_SPD_INDEX  = 0x22,
@@ -65,6 +65,7 @@ enum {
 #define IA_MODE_NO_ROM     0x0040 /* the ROM's upper banks do not show */
 #define IA_STATUS_DCP      0x0001 /* request from the display processor */
 #define IA_STATUS_DIVIDE   0x0004 /* CARD: the processor stopped after dividing by 0 */
+#define IA_STATUS_READ     0x0008 /* CARD: a register from 20h up was read while it ran */
 #define IA_CONTROL_ATTN    0x0002 /* attention to the display processor */
 #define IA_CONTROL_HALT    0x0004
 #define IA_CONTROL_RUN     0x0008 /* reads back 1 while the processor runs */

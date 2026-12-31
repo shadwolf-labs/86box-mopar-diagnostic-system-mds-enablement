@@ -488,6 +488,10 @@ ia_dcp_io_held(const ia_host_t *ia, uint8_t reg)
     const uint32_t val = ia->dcp_io[reg];
 
     switch (reg) {
+        case 0x02:
+        case 0x03:
+        case 0x04:
+            return 0;
         case 0x0a:
             return 0x1e;
         case 0x0b:
@@ -832,6 +836,11 @@ ia_host_io_read(ia_host_t *ia, uint16_t offset)
 {
     offset &= IA_IO_SIZE - 2;
 
+    /* CARD: reading any register from 20h up while the processor runs sets a
+       status bit. What it is for is not known. */
+    if (ia->running && (offset >= 0x20))
+        ia_host_raise(ia, IA_STATUS_READ);
+
     switch (offset) {
         case IA_REG_CONTROL:
             /* CARD: 8 while the processor runs, 0 once it has halted. If a
@@ -915,9 +924,13 @@ ia_host_io_write(ia_host_t *ia, uint16_t offset, uint16_t val)
             ia->local_last[1] = val >> 8;
             ia->memory_on     = !!(val & 2); /* CARD: no other bit does it */
             break;
-        case IA_REG_PC_HIGH: /* CARD: the 16 bits written go to both parts */
-        case IA_REG_PC:
-            ia->dcp.pc = ((uint32_t) (val & 0x0f) << 16) | (val & 0xfffe);
+        case IA_REG_PC_HIGH:
+        case IA_REG_PC: /* CARD: while the processor runs, the 16 bits written go
+                           to both parts; otherwise to the one addressed */
+            if (ia->running || (offset == IA_REG_PC_HIGH))
+                ia->dcp.pc = (ia->dcp.pc & 0xffff) | ((uint32_t) (val & 0x0f) << 16);
+            if (ia->running || (offset == IA_REG_PC))
+                ia->dcp.pc = (ia->dcp.pc & 0xf0000) | (val & 0xfffe);
             break;
         case IA_REG_DATA:
             ds_write(ia, &ia->ds_host_index, val);

@@ -12,14 +12,13 @@ IBM PS/2 that it does not have yet:**
 They are three separate patches. Each adds new files and only lists itself in
 the existing ones; nothing 86Box already does is changed.
 
-> **Where this stands (30 December 2026).** The MDS runs. IBM's own display drivers
+> **Where this stands (31 December 2026).** The MDS runs. IBM's own display drivers
 > for DOS, Windows 3.1 and OS/2 1.3 now run too: the palette signal that stopped
 > them was measured on the real card on 29 December and is now understood. The Image
 > Adapter/A gives the same answer as my real card in 3,524 of 3,535 cases of the
 > largest test (99.6%).
 >
-> What is still open is small and listed under [what is left](#what-is-left). One more
-> test on the real card is ready for it.
+> What is still open is small and listed under [what is left](#what-is-left).
 
 ## Why this exists
 
@@ -82,7 +81,7 @@ have one of these manuals, please open an issue.** It could settle what is left.
 | IBM's later DOS driver, version 2.10 | Works |
 | Windows 3.1 with IBM's display driver 2.10 | Works: starts, shows its desktop |
 | OS/2 1.3 with IBM's display driver 2.01 | Works: starts, shows its desktop |
-| AIX PS/2 1.3 with IBM's display driver 1.2.1 | Starts up to the login prompt, **with wrong colors** |
+| AIX PS/2 1.3 with IBM's display driver 1.2.1 | Starts up to the login prompt, **with wrong colors** ([why](#what-is-left)) |
 | Windows 3.1, OS/2 1.3 and AIX on the VGA picture, passed through the card | Works |
 | OS/2 2.x and AutoCAD drivers | Not tried |
 
@@ -119,6 +118,7 @@ answers compared:
 | - speed of 99 small programs | 97 within 2% |
 | - conditions 8 to 12 and 14, after many instructions (29 December 2026) | 2,016 of 2,016 |
 | - drawing with 1-bit pixels (29 and 30 December 2026) | 496 of 496 |
+| - what IBM's DOS driver 2.10 does to the ports as it starts (31 December 2026) | 912 of 912 |
 | **MC-GPIB** | |
 | - earlier tests, all answers | 3,229 of 3,248 |
 | - the cart test of 27 December 2026 | 303 of 303 |
@@ -142,26 +142,30 @@ spots. They do not mean that 99.6% of everything the card can do is right.
 
 The differences are explained in [hardware-notes.md](docs/hardware-notes.md) and
 [how-it-works.md](docs/how-it-works.md). The test programs, with source, are in
-[`hardware-test/`](hardware-test), with the results of the GPIB card and of six
+[`hardware-test/`](hardware-test), with the results of the GPIB card and of eight
 of the display card tests.
 
 ### What is left
 
-1. **AIX's colors.** AIX starts, but its colors are wrong. It loads the right ones into
-   the card, then reads them back from the VGA, one place off, and loads those. The
-   VGA of the real computer is one place off in the same way, so a part of this may
-   be AIX's own doing. Which color the real VGA gives first, and so what the
-   background should be, is not known yet. 86Box gives the last of the 256.
-2. **IBM's driver 2.10 on the real card.** It works in the emulator. On the real cart
-   it has only run up to the point where it loads its files from drive C:, which the
-   test diskette did not provide. Up to there, everything it does to the card's
-   ports is the same as in the emulator.
-3. **Overlapping multiplications and divisions.** No software is known to do this.
-4. **Small things that no software is known to use:** one signal of the processor
-   (condition 12), which registers set bit 3 of the status register, and a few
-   ports whose use freezes the real computer.
+1. **IBM's driver 2.10 leaves the monitor of the real cart black.** The driver runs to
+   its end there, and all 912 recorded steps are the same as in the emulator, which
+   shows a picture. The monitor may not be able to show the picture that the driver
+   chooses. A test with Windows 3.1 on the real cart is prepared.
+2. **Overlapping multiplications and divisions.** No software is known to do this.
+3. **Small things that no software is known to use:** one signal of the processor
+   (condition 12), a wrong value that one instruction sees right after another that
+   exchanges a register with itself, and a few ports whose use freezes the real
+   computer.
+4. **AIX's colors need a change in 86Box's VGA**, not in the card. See below.
 
-One more test, for 1, 2 and 4, is ready to be run on the real card.
+**AIX's colors.** AIX reads its colors back from the VGA and loads them into the card one
+place off. The real VGA of a Model 80 does this to it as well. But 86Box's VGA then
+gives the wrong color first, which makes the background green. With a VGA that
+answers like the real one (all 1,566 answers of AIX's conversation are the same), the
+login prompt is blue on almost black. That the text is blue instead of green seems to
+be AIX's own mistake; AIX itself has not been run on the real cart.
+[The details](docs/hardware-notes.md#the-palette-of-the-real-vga) are measured. This is
+86Box's own code, so it is not part of the patches here.
 
 **Not emulated:** the printer and scanner daughtercard of the Image Adapter/A,
 and its versions with 2 MB of video memory. **Not tested:** anything connected to the serial ports, and
@@ -191,13 +195,13 @@ You need to build 86Box yourself; there is no ready-made program here.
 ```
 git clone https://github.com/86Box/86Box
 cd 86Box
-git checkout 38bd9f43857f67e19530051c95c669c80ac30b4c
+git checkout 9d3a9378f7d90a6a8c34f278f15f872de68d86d1
 git apply 1-ibm-image-adapter.patch
 git apply 2-ibm-dual-async-adapter.patch
 git apply 3-ni-mc-gpib.patch
 ```
 
-They also apply to 86Box as of 30 December 2026 (`9c75bc2dc`). Then build it as
+That is 86Box as of 31 December 2026. Then build it as
 [86Box's documentation](https://86box.readthedocs.io/) describes.
 
 The Image Adapter/A needs a copy of its ROM (16 KB) as

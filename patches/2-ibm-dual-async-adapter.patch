@@ -1,15 +1,63 @@
+From 66d20f570ab577bf323c3af3eab5370ed187511d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 16:19:08 +0000
+Subject: [PATCH 2/3] serial: IBM Dual Async Adapter/A
+
+A Micro Channel card with two serial ports, at the addresses SERIAL 1 to 8.
+---
+ src/device/CMakeLists.txt            |   1 +
+ src/device/serial_board_common.c     |   5 +-
+ src/device/serial_board_mca.c        | 227 +++++++++++++++++++++++++++
+ src/device/serial_ns8250.c           |   6 +
+ src/include/86box/serial.h           |   1 +
+ tests/device/CMakeLists.txt          |  11 ++
+ tests/device/serial_board_mca_test.c | 172 ++++++++++++++++++++
+ 7 files changed, 422 insertions(+), 1 deletion(-)
+ create mode 100644 src/device/serial_board_mca.c
+ create mode 100644 tests/device/serial_board_mca_test.c
+
 diff --git a/src/device/CMakeLists.txt b/src/device/CMakeLists.txt
-index 75fc1e928..d00da9c21 100644
+index 40bad5a60..b32306f03 100644
 --- a/src/device/CMakeLists.txt
 +++ b/src/device/CMakeLists.txt
-@@ -109,6 +109,7 @@ add_library(dev OBJECT
-     serial_board_ask.c
+@@ -113,6 +113,7 @@ add_library(dev OBJECT
+     serial_board_common.c
      serial_board_generic.c
      serial_board_ibm.c
 +    serial_board_mca.c
      serial_board_pc98.c
-     serial_pc98.c
-     serial_board_table.c
+     serial_device_pc98.c
+     serial_host.c
+diff --git a/src/device/serial_board_common.c b/src/device/serial_board_common.c
+index 303edcdd6..244a144a6 100644
+--- a/src/device/serial_board_common.c
++++ b/src/device/serial_board_common.c
+@@ -35,6 +35,7 @@ static const struct {
+     { &isa_serial_16550_device    },
+     { &pc9861k_device             },
+     { &robotron_ask_device        },
++    { &ibm_mca_serial_device      },
+     { NULL                        }
+     // clang-format on
+ };
+@@ -78,7 +79,7 @@ serial_board_get_uart(int board)
+ 
+     dev = serial_board_devices[board].dev;
+     /* These boards carry their own chips. */
+-    if ((dev == &pc9861k_device) || (dev == &robotron_ask_device))
++    if ((dev == &pc9861k_device) || (dev == &robotron_ask_device) || (dev == &ibm_mca_serial_device))
+         return NULL;
+ 
+     switch (dev->local) {
+@@ -136,6 +137,8 @@ serial_board_get_ports(int m, int board)
+             ports |= 0x03;
+         if (adapters & 2)
+             ports |= 0x0c;
++    } else if (dev == &ibm_mca_serial_device) {
++        ports |= 0x0c; /* COM3 and COM4 */
+     } else if (serial_board_get_uart(board)) {
+         /* serial_standalone_init() fills all remaining user slots. */
+         ports = (1 << (SERIAL_MAX - 1)) - 1;
 diff --git a/src/device/serial_board_mca.c b/src/device/serial_board_mca.c
 new file mode 100644
 index 000000000..7fe770086
@@ -243,41 +291,11 @@ index 000000000..7fe770086
 +    .force_redraw  = NULL,
 +    .config        = NULL
 +};
-diff --git a/src/device/serial_board_table.c b/src/device/serial_board_table.c
-index 303edcdd6..244a144a6 100644
---- a/src/device/serial_board_table.c
-+++ b/src/device/serial_board_table.c
-@@ -35,6 +35,7 @@ static const struct {
-     { &isa_serial_16550_device    },
-     { &pc9861k_device             },
-     { &robotron_ask_device        },
-+    { &ibm_mca_serial_device      },
-     { NULL                        }
-     // clang-format on
- };
-@@ -78,7 +79,7 @@ serial_board_get_uart(int board)
- 
-     dev = serial_board_devices[board].dev;
-     /* These boards carry their own chips. */
--    if ((dev == &pc9861k_device) || (dev == &robotron_ask_device))
-+    if ((dev == &pc9861k_device) || (dev == &robotron_ask_device) || (dev == &ibm_mca_serial_device))
-         return NULL;
- 
-     switch (dev->local) {
-@@ -136,6 +137,8 @@ serial_board_get_ports(int m, int board)
-             ports |= 0x03;
-         if (adapters & 2)
-             ports |= 0x0c;
-+    } else if (dev == &ibm_mca_serial_device) {
-+        ports |= 0x0c; /* COM3 and COM4 */
-     } else if (serial_board_get_uart(board)) {
-         /* serial_standalone_init() fills all remaining user slots. */
-         ports = (1 << (SERIAL_MAX - 1)) - 1;
 diff --git a/src/device/serial_ns8250.c b/src/device/serial_ns8250.c
-index 1055ddba8..9e6f987d3 100644
+index a1a1a74b0..6cbcf47d2 100644
 --- a/src/device/serial_ns8250.c
 +++ b/src/device/serial_ns8250.c
-@@ -1335,6 +1335,12 @@ serial_standalone_init(void)
+@@ -1336,6 +1336,12 @@ serial_standalone_init(void)
          return;
      }
  
@@ -291,7 +309,7 @@ index 1055ddba8..9e6f987d3 100644
          return;
  
 diff --git a/src/include/86box/serial.h b/src/include/86box/serial.h
-index ae3d15923..6b75d79de 100644
+index 1bb5804b8..11250aad5 100644
 --- a/src/include/86box/serial.h
 +++ b/src/include/86box/serial.h
 @@ -356,6 +356,7 @@ extern const device_t  ibm_pc_serial_8250_device;
@@ -303,10 +321,10 @@ index ae3d15923..6b75d79de 100644
  /* ------------------------------------------------------------------------ */
  /* Intel 8251A                                                              */
 diff --git a/tests/device/CMakeLists.txt b/tests/device/CMakeLists.txt
-index 27822489f..f9da72a2a 100644
+index 8866e2fa5..6b8369e45 100644
 --- a/tests/device/CMakeLists.txt
 +++ b/tests/device/CMakeLists.txt
-@@ -149,6 +149,17 @@ if(BUILD_TESTING)
+@@ -193,6 +193,17 @@ if(BUILD_TESTING)
      add_test(NAME serial_board_ask COMMAND serial_board_ask_tests)
  endif()
  
@@ -502,3 +520,6 @@ index 000000000..dc52818b3
 +    printf("PASS\n");
 +    return 0;
 +}
+-- 
+2.43.0
+

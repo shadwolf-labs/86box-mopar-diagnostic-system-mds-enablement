@@ -235,10 +235,26 @@ test_divide(ia_host_t *ia)
 static void
 test_address(ia_host_t *ia)
 {
-    ia_host_io_write(ia, IA_REG_PC_HIGH, 0x1234);
-    CHECK((ia_host_io_read(ia, IA_REG_PC_HIGH) == 4) && (ia_host_io_read(ia, IA_REG_PC) == 0x1234));
+    ia->running = 0;
+    ia_host_io_write(ia, IA_REG_PC, 0x1234);
+    ia_host_io_write(ia, IA_REG_PC_HIGH, 0x5678);
+    CHECK((ia_host_io_read(ia, IA_REG_PC_HIGH) == 8) && (ia_host_io_read(ia, IA_REG_PC) == 0x1234));
+    ia_host_io_write(ia, IA_REG_PC_HIGH, 0);
     ia_host_io_write(ia, IA_REG_PC, 0);
     CHECK((ia_host_io_read(ia, IA_REG_PC_HIGH) == 0) && (ia_host_io_read(ia, IA_REG_PC) == 0));
+
+    /* CARD: reading a register from 20h up sets a status bit, but only while the
+       processor runs. */
+    ia_host_io_write(ia, IA_REG_STATUS, 0xffff);
+    ia_host_io_read(ia, 0x20);
+    CHECK(ia_host_io_read(ia, IA_REG_STATUS) == 0);
+    ia->running = 1;
+    ia_host_io_read(ia, 0x1e);
+    CHECK(ia_host_io_read(ia, IA_REG_STATUS) == 0);
+    ia_host_io_read(ia, 0x20);
+    CHECK(ia_host_io_read(ia, IA_REG_STATUS) == IA_STATUS_READ);
+    ia->running = 0;
+    ia_host_io_write(ia, IA_REG_STATUS, 0xffff);
 
     ia_host_io_write(ia, IA_REG_MEMORY, 0xfffd);
     CHECK(ia_host_local(ia, 0) == NULL);

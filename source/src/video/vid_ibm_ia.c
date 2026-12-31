@@ -104,10 +104,13 @@
 /* The contents of U44, 16 KB, "Version 3.00 Date 14-06-90". */
 #define IA_ROM_PATH "roms/video/ibm_ia/ibm_ia.bin"
 
-/* The ROM is a single 8-bit chip, and its self-test runs directly from it. The
-   time a byte takes, in 125 ns, is an estimate: the memory test only finishes
-   within the time that the ROM's waiting loops allow if they are this slow. */
-#define IA_ROM_WAIT 3
+/* CARD: how much longer the PC takes to read a byte of the ROM (a single 8-bit
+   chip) and a register than 86Box allows by itself, in ns. The first matters: the
+   self-test at power-on runs directly from the ROM, and its waiting loops only
+   allow the memory test enough time if they are as slow as on the real card. */
+#define IA_ROM_WAIT_NS 800
+#define IA_IO_WAIT_NS  540
+#define IA_WAIT(ns)    ((int) ((ns) * (cpu_s->rspeed / 1e9)))
 
 /* The processor runs in slices of this length. */
 #define IA_SLICE_US     50
@@ -371,6 +374,7 @@ ibm_ia_inw(uint16_t port, void *priv)
     ibm_ia_t *dev = (ibm_ia_t *) priv;
 
     mca_feedback_set(); /* "card selected feedback" */
+    cycles -= IA_WAIT(IA_IO_WAIT_NS);
     return ia_host_io_read(&dev->host, port - dev->io_base);
 }
 
@@ -418,7 +422,7 @@ ibm_ia_rom_readb(uint32_t addr, void *priv)
     ibm_ia_t *dev = (ibm_ia_t *) priv;
 
     mca_feedback_set();
-    cycles -= ISA_CYCLES(IA_ROM_WAIT);
+    cycles -= IA_WAIT(IA_ROM_WAIT_NS);
     return dev->host.rom[addr & (IA_WINDOW_SIZE - 1)];
 }
 
@@ -429,7 +433,7 @@ ibm_ia_window_readb(uint32_t addr, void *priv)
 
     mca_feedback_set();
     if (ia_host_window_is_rom(&dev->host))
-        cycles -= ISA_CYCLES(IA_ROM_WAIT);
+        cycles -= IA_WAIT(IA_ROM_WAIT_NS);
     return ia_host_window_readb(&dev->host, addr & ((IA_WINDOW_SIZE * 2) - 1));
 }
 
@@ -440,7 +444,7 @@ ibm_ia_window_readw(uint32_t addr, void *priv)
 
     mca_feedback_set();
     if (ia_host_window_is_rom(&dev->host))
-        cycles -= ISA_CYCLES(IA_ROM_WAIT);
+        cycles -= IA_WAIT(IA_ROM_WAIT_NS);
     addr &= (IA_WINDOW_SIZE * 2) - 1;
     return ia_host_window_read(&dev->host, addr) | (ia_host_window_read(&dev->host, addr + 1) << 8);
 }

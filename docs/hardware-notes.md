@@ -127,7 +127,7 @@ taught, now in the source:
 - The PC is interrupted while a status bit and its enable bit are both set.
 - Condition 8 is "lower" and condition 9 "higher" for numbers without a sign.
   Condition 10 is "message not taken by the PC yet", 11 is always true, 14 is
-  never true, 12 was true in this test and false in the next, 13 and 15 are blanking and vertical sync of the VGA picture.
+  never true, 12 was true in this test and false in later ones, 13 and 15 are blanking and vertical sync of the VGA picture.
 - Return addresses are kept in a ring of 128 entries. More calls than that
   overwrite the oldest.
 - A4 and A6 both go to the address in a register; only A6 leaves a return address.
@@ -151,8 +151,8 @@ taught, now in the source:
   these down by a bit. Mixes 16 and 20 give the source, 24 and 27 give 1. This
   explains every pixel of 44 random pictures.
 - **Registers 0Eh and 10h are the processor's program address**, bits 16 to 19 and
-  0 to 15, in bytes. Writing either of them sets both, so the processor goes on
-  from there. (Earlier it was thought that 0Eh was for debugging.)
+  0 to 15, in bytes. While the processor runs, writing either of them sets both, so it
+  goes on from there. While it is halted, each sets only its own part. (Earlier it was thought that 0Eh was for debugging.)
 - After a division by 0 the run bit of 0Ch reads 0. If the PC sets it again without
   clearing the status bit, the processor stops again two instructions later. The
   status bit is also set if it is not enabled; then nothing stops.
@@ -165,16 +165,8 @@ taught, now in the source:
 - Most ports of the processor hold 16 bits; some hold fewer or cannot be read.
 - A shift ends the special conditions that reading a product brings. Shift row 6
   changes no register, but works out signed comparison again.
-- Reading registers that do not exist sets bit 3 of the status register. Which of them
-  do it is not known yet, so the emulator leaves it out.
-- If 3C7h and then 3C8h are written, both the real VGA and 86Box's begin reading the
-  palette one color too early. Which color the real one puts first is not known: all
-  that it could have been were black in this test.
 - 4 of 135 checksums differ, each for a picture whose other checksums agree. They
   are taken to be bad readings.
-
-Bit 7 of three registers of the GPIB card (0E30h, 0E32h, 0E34h) reads 0 for a short
-time and 1 later. What it follows is not known.
 
 **IBM's driver 2.10 on the real cart.** With the third diskette the picture had stayed
 black. The driver loads files from the directory IBMIAA of drive C:, and the diskette
@@ -183,6 +175,56 @@ stops at the same point: the 866 steps that were recorded are the same, except h
 often it looked at the status register while it waited once. The value 9 in that
 register, noted earlier as a riddle, came from the test itself, which had read
 registers that do not exist.
+
+### The tests of 31 December 2026
+
+`hardware-test/thirteenth-test` and `fourteenth-test`. Both ran to their end.
+
+- **Bit 3 of the status register** (value 8) is set when the PC reads any register from
+  20h up, in use or not, while the processor runs. Reading below 20h, or while the
+  processor is halted, does not set it. (Written here earlier: "reading registers
+  that do not exist".)
+- **OUT instructions set the conditions too.** For ports below 40h, "equal" and
+  "negative" stay 0 and the signed comparisons follow the sign; port 44h behaves like a
+  normal result.
+- Ports 02h to 04h of the processor read 0.
+- **Speed of the PC's accesses.** The real PC runs code from the card's ROM half as fast
+  as the emulator did. This matters: the self-test at power-on runs from there and
+  gives up after a fixed number of looks at the status register, and in the emulator
+  it gave up before its memory test was over. The waits in `vid_ibm_ia.c` are now
+  chosen from these measurements, and the self-test runs to its end and leaves the
+  memory cleared, as on the real card. The PC is still faster than the real one in
+  some of them, because the waiting of its instruction fetches cannot be copied
+  exactly from within the card. The speeds of the card's own processor agree within
+  2%.
+- Condition 12 was false in all 116 samples. What it means is still not known.
+- Exchanging a register with itself (58rr) gives the very next instruction a wrong value.
+  Not emulated.
+- A memory watch on addresses from 800A0000h behaves differently. Not emulated.
+- Bit 7 of three registers of the GPIB card (0E30h, 0E32h, 0E34h) reads 0 for the
+  first six or seven reads after a pause, then 1. This looks like a line that nothing
+  drives, and is not emulated.
+
+**IBM's driver 2.10** found its files this time and ran to its end. All 912 recorded
+steps are the same in the emulator. The monitor stayed black, where the emulator
+shows the driver's message. The reason is not known; the picture it chooses may be
+one that the monitor cannot show.
+
+### The palette of the real VGA
+
+Measured on the VGA of the Model 80 on 31 December 2026. 86Box's differs, which
+only matters to software that does unusual things, as AIX does.
+
+- Writing 3C7h fetches the color at that address for reading, and moves the address on
+  by one. Writing 3C8h only sets the address; the fetched color stays. So 3C7h and then
+  3C8h gives the fetched color first. 86Box gives the color before the address in
+  3C8h, that is number 255 for address 0.
+- Reading the last part of a color fetches the next one. It also gives up a color that
+  is half written.
+- Reading and writing count their three parts separately.
+
+A VGA with these rules gives the same answers as the real one in all 14 sequences
+of the thirteenth test and in all 1,566 reads of AIX's conversation.
 
 ## Not emulated
 
@@ -218,8 +260,8 @@ monochrome monitor of the MDS (ID 7), OS/2 at 1600x1200.
 **AIX** (driver 1.2.1) starts up to its login prompt, with wrong colors. It
 writes 0 to 3C7h, then 0 to 3C8h, and then reads 768 bytes from 3C9h. 86Box's VGA
 answers that beginning with the last color, so every color is one place off.
-A real VGA is one place off as well (measured on 30 December), but may begin with
-another color; that will be measured. AIX first asks port 3C7h whether the VGA is
+A real VGA is one place off as well, but begins with the right color; see
+[the palette of the real VGA](#the-palette-of-the-real-vga). AIX first asks port 3C7h whether the VGA is
 being read or written. The opposite answer makes no difference to the colors.
 
 IBM's license for these drivers forbids disassembling them, so please look only
@@ -230,7 +272,9 @@ stopped, when it changed its flags, and what it wrote to the drawing registers a
 to the card memory through which it talks to the PC: the request number, a marker
 and the colors it hands over; which of its signals the card's program asks for,
 and at what address; and what the PC reads from ports and card memory after the
-card's first answer. The programs were not disassembled.
+card's first answer; every access that AIX makes to the palette of the VGA; and which
+registers, ports and card memory the self-test in the card's ROM uses, and how often.
+The programs were not disassembled.
 
 ## What the Mopar Diagnostic System needs
 

@@ -861,9 +861,17 @@ execute(dcp_t *dcp, uint16_t op)
             op_memory(dcp, op);
             return;
         case 0x9:
-            if (op & 0x0800)
+            if (op & 0x0800) {
                 io_write(dcp, (op >> 4) & 127, dcp->r[r]);
-            else
+                /* CARD: a write sets the conditions too. At the lower ports 0
+                   does not count as zero; only 08h, 09h, 0Dh, 13h and 44h
+                   were tried. */
+                set_result(dcp, dcp->r[r]);
+                if (((op >> 4) & 127) < 0x40) {
+                    dcp->eq  = 0;
+                    dcp->neg = 0;
+                }
+            } else
                 dcp->r[r] = io_read(dcp, (op >> 4) & 127);
             if (!(op & 0x0800)) {
                 set_result(dcp, dcp->r[r]);
@@ -883,9 +891,8 @@ execute(dcp_t *dcp, uint16_t op)
             if ((op & 0xf600) == 0xa200)
                 op_sequencer(dcp, op);
             else if ((op & 0xf400) == 0xa400) {
-                /* A6: call the address in a register. A4: jump to it, as bit 9
-                   is what makes the difference (an inference, not measured; only
-                   the later drivers use it). */
+                /* A6: call the address in a register. A4: jump to it; bit 9
+                   makes the difference (CARD; only the later drivers use it). */
                 if (condition(dcp, (op >> 4) & 31) ^ ((op >> 11) & 1)) {
                     if (op & 0x0200)
                         push(dcp, dcp->pc);

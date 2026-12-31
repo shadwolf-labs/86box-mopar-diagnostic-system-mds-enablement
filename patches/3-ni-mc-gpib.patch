@@ -1,5 +1,29 @@
+From 7396f05ed03026b2de9a6d8285802adba1e93718 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 18:09:05 +0000
+Subject: [PATCH 3/3] gpib: National Instruments MC-GPIB
+
+A Micro Channel card for the IEEE 488 bus: NAT4882 and Turbo488. Nothing can be
+connected to it, but it works as controller, talker and listener, with DMA and
+interrupts. Compared with a real card.
+---
+ src/86box.c                            |    5 +
+ src/config.c                           |    9 +
+ src/device/CMakeLists.txt              |    1 +
+ src/device/gpib_mca.c                  | 1322 ++++++++++++++++++++++++
+ src/include/86box/86box.h              |    1 +
+ src/include/86box/gpib_mca.h           |   28 +
+ src/qt/qt_settingsotherperipherals.cpp |    4 +
+ src/qt/qt_settingsotherperipherals.ui  |    9 +
+ tests/device/CMakeLists.txt            |   11 +
+ tests/device/gpib_mca_test.c           |  441 ++++++++
+ 10 files changed, 1831 insertions(+)
+ create mode 100644 src/device/gpib_mca.c
+ create mode 100644 src/include/86box/gpib_mca.h
+ create mode 100644 tests/device/gpib_mca_test.c
+
 diff --git a/src/86box.c b/src/86box.c
-index 97a543826..c84eb992b 100644
+index ea485fb2c..c23b2c26d 100644
 --- a/src/86box.c
 +++ b/src/86box.c
 @@ -70,6 +70,7 @@
@@ -18,7 +42,7 @@ index 97a543826..c84eb992b 100644
  int      novell_keycard_enabled                 = 0;              /* (C) enable Novell NetWare 2.x key card emulation. */
  int      postcard_enabled                       = 0;              /* (C) enable POST card */
  int      unittester_enabled                     = 0;              /* (C) enable unit tester device */
-@@ -2083,6 +2085,9 @@ pc_reset_hard_init(void)
+@@ -2085,6 +2087,9 @@ pc_reset_hard_init(void)
      if (novell_keycard_enabled)
          device_add(&novell_keycard_device);
  
@@ -29,10 +53,10 @@ index 97a543826..c84eb992b 100644
          IS_ARCH(machine, MACHINE_BUS_AGP) ||
          machine_has_flags(machine, MACHINE_PCI_INTERNAL) ||
 diff --git a/src/config.c b/src/config.c
-index e3e82b2c6..b341b6d32 100644
+index 05d157bcc..86202969a 100644
 --- a/src/config.c
 +++ b/src/config.c
-@@ -3490,6 +3490,7 @@ load_other_peripherals(void)
+@@ -3525,6 +3525,7 @@ load_other_peripherals(void)
      bugger_enabled         = !!ini_section_get_int(cat, "bugger_enabled", 0);
      postcard_enabled       = !!ini_section_get_int(cat, "postcard_enabled", 0);
      unittester_enabled     = !!ini_section_get_int(cat, "unittester_enabled", 0);
@@ -40,7 +64,7 @@ index e3e82b2c6..b341b6d32 100644
      novell_keycard_enabled = !!ini_section_get_int(cat, "novell_keycard_enabled", 0);
      softpower_enabled      = !!ini_section_get_int(cat, "softpower_enabled", 0);
  
-@@ -3502,6 +3503,9 @@ load_other_peripherals(void)
+@@ -3537,6 +3538,9 @@ load_other_peripherals(void)
      if (!unittester_enabled)
          ini_section_delete_var(cat, "unittester_enabled");
  
@@ -50,7 +74,7 @@ index e3e82b2c6..b341b6d32 100644
      if (!novell_keycard_enabled)
          ini_section_delete_var(cat, "novell_keycard_enabled");
  
-@@ -5459,6 +5463,11 @@ save_other_peripherals(void)
+@@ -5496,6 +5500,11 @@ save_other_peripherals(void)
      else
          ini_section_set_int(cat, "unittester_enabled", unittester_enabled);
  
@@ -63,10 +87,10 @@ index e3e82b2c6..b341b6d32 100644
          ini_section_delete_var(cat, "novell_keycard_enabled");
      else
 diff --git a/src/device/CMakeLists.txt b/src/device/CMakeLists.txt
-index d00da9c21..7573b6f66 100644
+index b32306f03..612120408 100644
 --- a/src/device/CMakeLists.txt
 +++ b/src/device/CMakeLists.txt
-@@ -90,6 +90,7 @@ add_library(dev OBJECT
+@@ -92,6 +92,7 @@ add_library(dev OBJECT
      mouse_logibus.c
      mouse_serial.c
      mouse_vaxmate.c
@@ -1512,10 +1536,10 @@ index 20c11563d..3826019c4 100644
    <tabstop>pushButtonConfigureMemExpCard1</tabstop>
    <tabstop>comboBoxMemExpCard2</tabstop>
 diff --git a/tests/device/CMakeLists.txt b/tests/device/CMakeLists.txt
-index f9da72a2a..0b90453e0 100644
+index 6b8369e45..26f8d9e10 100644
 --- a/tests/device/CMakeLists.txt
 +++ b/tests/device/CMakeLists.txt
-@@ -160,6 +160,17 @@ if(BUILD_TESTING)
+@@ -204,6 +204,17 @@ if(BUILD_TESTING)
      add_test(NAME serial_board_mca COMMAND serial_board_mca_tests)
  endif()
  
@@ -1980,3 +2004,6 @@ index 000000000..f46c04bbb
 +    printf("PASS\n");
 +    return 0;
 +}
+-- 
+2.43.0
+

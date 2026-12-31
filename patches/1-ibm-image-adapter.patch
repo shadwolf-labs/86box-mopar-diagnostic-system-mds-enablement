@@ -1,5 +1,47 @@
+From b1b408366efac5dda341fcaed6f1ca7e122cf3c8 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 16:19:07 +0000
+Subject: [PATCH 1/3] video: IBM PS/2 Image Adapter/A
+
+A display card with a processor of its own for the Micro Channel PS/2. It is added
+to the machine's VGA, like the PS/55 Display Adapter: the monitor is connected to
+the card, which receives the picture of the VGA.
+---
+ src/86box.c                          |    1 +
+ src/config.c                         |    6 +
+ src/include/86box/86box.h            |    1 +
+ src/include/86box/vid_ibm_dcp.h      |  112 +++
+ src/include/86box/vid_ibm_ia.h       |   23 +
+ src/include/86box/vid_ibm_ia_host.h  |  241 ++++++
+ src/include/86box/vid_ibm_ia_pixel.h |   63 ++
+ src/include/86box/video.h            |    3 +
+ src/qt/qt_settingsdisplay.cpp        |   24 +
+ src/qt/qt_settingsdisplay.hpp        |    4 +
+ src/qt/qt_settingsdisplay.ui         |   16 +
+ src/qt/qt_vmmanager_system.cpp       |    2 +
+ src/video/CMakeLists.txt             |    6 +
+ src/video/vid_ibm_dcp.c              |  991 ++++++++++++++++++++++
+ src/video/vid_ibm_ia.c               |  671 +++++++++++++++
+ src/video/vid_ibm_ia_host.c          | 1148 ++++++++++++++++++++++++++
+ src/video/vid_ibm_ia_pixel.c         |  556 +++++++++++++
+ src/video/vid_table.c                |    3 +
+ tests/video/CMakeLists.txt           |   21 +
+ tests/video/vid_ibm_dcp_test.c       |  244 ++++++
+ tests/video/vid_ibm_ia_test.c        |  555 +++++++++++++
+ 21 files changed, 4691 insertions(+)
+ create mode 100644 src/include/86box/vid_ibm_dcp.h
+ create mode 100644 src/include/86box/vid_ibm_ia.h
+ create mode 100644 src/include/86box/vid_ibm_ia_host.h
+ create mode 100644 src/include/86box/vid_ibm_ia_pixel.h
+ create mode 100644 src/video/vid_ibm_dcp.c
+ create mode 100644 src/video/vid_ibm_ia.c
+ create mode 100644 src/video/vid_ibm_ia_host.c
+ create mode 100644 src/video/vid_ibm_ia_pixel.c
+ create mode 100644 tests/video/vid_ibm_dcp_test.c
+ create mode 100644 tests/video/vid_ibm_ia_test.c
+
 diff --git a/src/86box.c b/src/86box.c
-index 3626a3adb..97a543826 100644
+index 4dace7b69..ea485fb2c 100644
 --- a/src/86box.c
 +++ b/src/86box.c
 @@ -213,6 +213,7 @@ int      powervr_enabled                        = 0;              /* (C) video o
@@ -11,10 +53,10 @@ index 3626a3adb..97a543826 100644
  uint32_t mem_size                               = 0;              /* (C) memory size (Installed on
                                                                           system board)*/
 diff --git a/src/config.c b/src/config.c
-index e3500f861..e3e82b2c6 100644
+index c81e518cc..05d157bcc 100644
 --- a/src/config.c
 +++ b/src/config.c
-@@ -1088,6 +1088,7 @@ load_video(void)
+@@ -1115,6 +1115,7 @@ load_video(void)
      xga_standalone_enabled           = !!ini_section_get_int(cat, "xga", 0);
      xga_active                       = xga_standalone_enabled;
      da2_standalone_enabled           = !!ini_section_get_int(cat, "da2", 0);
@@ -22,7 +64,7 @@ index e3500f861..e3e82b2c6 100644
      pc98_wab_enabled                = !!ini_section_get_int(cat, "pc98_wab", 0);
      show_second_monitors             = !!ini_section_get_int(cat, "show_second_monitors", 1);
      video_fullscreen_scale_maximized = !!ini_section_get_int(cat, "video_fullscreen_scale_maximized", 0);
-@@ -4655,6 +4656,11 @@ save_video(void)
+@@ -4692,6 +4693,11 @@ save_video(void)
      else
          ini_section_set_int(cat, "da2", da2_standalone_enabled);
  
@@ -195,10 +237,10 @@ index 000000000..4d75fdd9a
 +#endif /*VIDEO_IBM_IA_H*/
 diff --git a/src/include/86box/vid_ibm_ia_host.h b/src/include/86box/vid_ibm_ia_host.h
 new file mode 100644
-index 000000000..8d861baa2
+index 000000000..d1030cf8f
 --- /dev/null
 +++ b/src/include/86box/vid_ibm_ia_host.h
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,241 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -245,7 +287,7 @@ index 000000000..8d861baa2
 +    IA_REG_ENABLE     = 0x0a, /* interrupt enable */
 +    IA_REG_CONTROL    = 0x0c, /* processor control */
 +    IA_REG_PC_HIGH    = 0x0e, /* the processor's program address in bytes: bits 16-19 */
-+    IA_REG_PC         = 0x10, /* and bits 0-15. Writing either sets all of it */
++    IA_REG_PC         = 0x10, /* and bits 0-15 */
 +    IA_REG_RESET      = 0x1e, /* bit 0 holds the processor and display in reset */
 +    IA_REG_SPD_DATA   = 0x20, /* the registers of the SPD chip */
 +    IA_REG_SPD_INDEX  = 0x22,
@@ -266,6 +308,7 @@ index 000000000..8d861baa2
 +#define IA_MODE_NO_ROM     0x0040 /* the ROM's upper banks do not show */
 +#define IA_STATUS_DCP      0x0001 /* request from the display processor */
 +#define IA_STATUS_DIVIDE   0x0004 /* CARD: the processor stopped after dividing by 0 */
++#define IA_STATUS_READ     0x0008 /* CARD: a register from 20h up was read while it ran */
 +#define IA_CONTROL_ATTN    0x0002 /* attention to the display processor */
 +#define IA_CONTROL_HALT    0x0004
 +#define IA_CONTROL_RUN     0x0008 /* reads back 1 while the processor runs */
@@ -509,7 +552,7 @@ index 000000000..86578082b
 +
 +#endif /*VIDEO_IBM_IA_PIXEL_H*/
 diff --git a/src/include/86box/video.h b/src/include/86box/video.h
-index eda67a7eb..c3398bcba 100644
+index a5c426d92..6229d4902 100644
 --- a/src/include/86box/video.h
 +++ b/src/include/86box/video.h
 @@ -411,6 +411,9 @@ extern const device_t mach32_onboard_pci_device;
@@ -679,7 +722,7 @@ index a93a46fcc..e4415b3f2 100644
    <tabstop>pushButtonConfigureWab</tabstop>
   </tabstops>
 diff --git a/src/qt/qt_vmmanager_system.cpp b/src/qt/qt_vmmanager_system.cpp
-index 52fe29f23..bfe9eed73 100644
+index 33cda115a..9c9380446 100644
 --- a/src/qt/qt_vmmanager_system.cpp
 +++ b/src/qt/qt_vmmanager_system.cpp
 @@ -748,6 +748,8 @@ VMManagerSystem::setupVars()
@@ -692,7 +735,7 @@ index 52fe29f23..bfe9eed73 100644
          display_table[VMManager::Display::Name::Video].append(tr("PowerVR PCX1/PCX2 Graphics").prepend(VMManagerDetailSection::sectionSeparator));
  
 diff --git a/src/video/CMakeLists.txt b/src/video/CMakeLists.txt
-index 5489ffedd..0339fedae 100644
+index f77414336..0309c6cd3 100644
 --- a/src/video/CMakeLists.txt
 +++ b/src/video/CMakeLists.txt
 @@ -146,6 +146,12 @@ add_library(vid OBJECT
@@ -710,10 +753,10 @@ index 5489ffedd..0339fedae 100644
      vid_xga.c
 diff --git a/src/video/vid_ibm_dcp.c b/src/video/vid_ibm_dcp.c
 new file mode 100644
-index 000000000..03b0e3eb4
+index 000000000..47906ae88
 --- /dev/null
 +++ b/src/video/vid_ibm_dcp.c
-@@ -0,0 +1,984 @@
+@@ -0,0 +1,991 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -1577,9 +1620,17 @@ index 000000000..03b0e3eb4
 +            op_memory(dcp, op);
 +            return;
 +        case 0x9:
-+            if (op & 0x0800)
++            if (op & 0x0800) {
 +                io_write(dcp, (op >> 4) & 127, dcp->r[r]);
-+            else
++                /* CARD: a write sets the conditions too. At the lower ports 0
++                   does not count as zero; only 08h, 09h, 0Dh, 13h and 44h
++                   were tried. */
++                set_result(dcp, dcp->r[r]);
++                if (((op >> 4) & 127) < 0x40) {
++                    dcp->eq  = 0;
++                    dcp->neg = 0;
++                }
++            } else
 +                dcp->r[r] = io_read(dcp, (op >> 4) & 127);
 +            if (!(op & 0x0800)) {
 +                set_result(dcp, dcp->r[r]);
@@ -1599,9 +1650,8 @@ index 000000000..03b0e3eb4
 +            if ((op & 0xf600) == 0xa200)
 +                op_sequencer(dcp, op);
 +            else if ((op & 0xf400) == 0xa400) {
-+                /* A6: call the address in a register. A4: jump to it, as bit 9
-+                   is what makes the difference (an inference, not measured; only
-+                   the later drivers use it). */
++                /* A6: call the address in a register. A4: jump to it; bit 9
++                   makes the difference (CARD; only the later drivers use it). */
 +                if (condition(dcp, (op >> 4) & 31) ^ ((op >> 11) & 1)) {
 +                    if (op & 0x0200)
 +                        push(dcp, dcp->pc);
@@ -1700,10 +1750,10 @@ index 000000000..03b0e3eb4
 +}
 diff --git a/src/video/vid_ibm_ia.c b/src/video/vid_ibm_ia.c
 new file mode 100644
-index 000000000..4632d5cd2
+index 000000000..d44486aa8
 --- /dev/null
 +++ b/src/video/vid_ibm_ia.c
-@@ -0,0 +1,667 @@
+@@ -0,0 +1,671 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -1810,10 +1860,13 @@ index 000000000..4632d5cd2
 +/* The contents of U44, 16 KB, "Version 3.00 Date 14-06-90". */
 +#define IA_ROM_PATH "roms/video/ibm_ia/ibm_ia.bin"
 +
-+/* The ROM is a single 8-bit chip, and its self-test runs directly from it. The
-+   time a byte takes, in 125 ns, is an estimate: the memory test only finishes
-+   within the time that the ROM's waiting loops allow if they are this slow. */
-+#define IA_ROM_WAIT 3
++/* CARD: how much longer the PC takes to read a byte of the ROM (a single 8-bit
++   chip) and a register than 86Box allows by itself, in ns. The first matters: the
++   self-test at power-on runs directly from the ROM, and its waiting loops only
++   allow the memory test enough time if they are as slow as on the real card. */
++#define IA_ROM_WAIT_NS 800
++#define IA_IO_WAIT_NS  540
++#define IA_WAIT(ns)    ((int) ((ns) * (cpu_s->rspeed / 1e9)))
 +
 +/* The processor runs in slices of this length. */
 +#define IA_SLICE_US     50
@@ -2077,6 +2130,7 @@ index 000000000..4632d5cd2
 +    ibm_ia_t *dev = (ibm_ia_t *) priv;
 +
 +    mca_feedback_set(); /* "card selected feedback" */
++    cycles -= IA_WAIT(IA_IO_WAIT_NS);
 +    return ia_host_io_read(&dev->host, port - dev->io_base);
 +}
 +
@@ -2124,7 +2178,7 @@ index 000000000..4632d5cd2
 +    ibm_ia_t *dev = (ibm_ia_t *) priv;
 +
 +    mca_feedback_set();
-+    cycles -= ISA_CYCLES(IA_ROM_WAIT);
++    cycles -= IA_WAIT(IA_ROM_WAIT_NS);
 +    return dev->host.rom[addr & (IA_WINDOW_SIZE - 1)];
 +}
 +
@@ -2135,7 +2189,7 @@ index 000000000..4632d5cd2
 +
 +    mca_feedback_set();
 +    if (ia_host_window_is_rom(&dev->host))
-+        cycles -= ISA_CYCLES(IA_ROM_WAIT);
++        cycles -= IA_WAIT(IA_ROM_WAIT_NS);
 +    return ia_host_window_readb(&dev->host, addr & ((IA_WINDOW_SIZE * 2) - 1));
 +}
 +
@@ -2146,7 +2200,7 @@ index 000000000..4632d5cd2
 +
 +    mca_feedback_set();
 +    if (ia_host_window_is_rom(&dev->host))
-+        cycles -= ISA_CYCLES(IA_ROM_WAIT);
++        cycles -= IA_WAIT(IA_ROM_WAIT_NS);
 +    addr &= (IA_WINDOW_SIZE * 2) - 1;
 +    return ia_host_window_read(&dev->host, addr) | (ia_host_window_read(&dev->host, addr + 1) << 8);
 +}
@@ -2373,10 +2427,10 @@ index 000000000..4632d5cd2
 +}
 diff --git a/src/video/vid_ibm_ia_host.c b/src/video/vid_ibm_ia_host.c
 new file mode 100644
-index 000000000..e1100d02c
+index 000000000..fa7573b1d
 --- /dev/null
 +++ b/src/video/vid_ibm_ia_host.c
-@@ -0,0 +1,1135 @@
+@@ -0,0 +1,1148 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -2867,6 +2921,10 @@ index 000000000..e1100d02c
 +    const uint32_t val = ia->dcp_io[reg];
 +
 +    switch (reg) {
++        case 0x02:
++        case 0x03:
++        case 0x04:
++            return 0;
 +        case 0x0a:
 +            return 0x1e;
 +        case 0x0b:
@@ -3211,6 +3269,11 @@ index 000000000..e1100d02c
 +{
 +    offset &= IA_IO_SIZE - 2;
 +
++    /* CARD: reading any register from 20h up while the processor runs sets a
++       status bit. What it is for is not known. */
++    if (ia->running && (offset >= 0x20))
++        ia_host_raise(ia, IA_STATUS_READ);
++
 +    switch (offset) {
 +        case IA_REG_CONTROL:
 +            /* CARD: 8 while the processor runs, 0 once it has halted. If a
@@ -3294,9 +3357,13 @@ index 000000000..e1100d02c
 +            ia->local_last[1] = val >> 8;
 +            ia->memory_on     = !!(val & 2); /* CARD: no other bit does it */
 +            break;
-+        case IA_REG_PC_HIGH: /* CARD: the 16 bits written go to both parts */
-+        case IA_REG_PC:
-+            ia->dcp.pc = ((uint32_t) (val & 0x0f) << 16) | (val & 0xfffe);
++        case IA_REG_PC_HIGH:
++        case IA_REG_PC: /* CARD: while the processor runs, the 16 bits written go
++                           to both parts; otherwise to the one addressed */
++            if (ia->running || (offset == IA_REG_PC_HIGH))
++                ia->dcp.pc = (ia->dcp.pc & 0xffff) | ((uint32_t) (val & 0x0f) << 16);
++            if (ia->running || (offset == IA_REG_PC))
++                ia->dcp.pc = (ia->dcp.pc & 0xf0000) | (val & 0xfffe);
 +            break;
 +        case IA_REG_DATA:
 +            ds_write(ia, &ia->ds_host_index, val);
@@ -4075,10 +4142,10 @@ index 000000000..4ce0f745d
 +    return val;
 +}
 diff --git a/src/video/vid_table.c b/src/video/vid_table.c
-index c0137ae34..a59b269f1 100644
+index d7a2f7723..a7f6b4f5d 100644
 --- a/src/video/vid_table.c
 +++ b/src/video/vid_table.c
-@@ -650,6 +650,9 @@ video_post_reset(void)
+@@ -649,6 +649,9 @@ video_post_reset(void)
      if (da2_standalone_enabled)
          da2_device_add();
  
@@ -4089,10 +4156,10 @@ index c0137ae34..a59b269f1 100644
          device_add(&pc98_wab_device);
  
 diff --git a/tests/video/CMakeLists.txt b/tests/video/CMakeLists.txt
-index cbc090179..291c31d67 100644
+index 1e460c0c6..a49e01215 100644
 --- a/tests/video/CMakeLists.txt
 +++ b/tests/video/CMakeLists.txt
-@@ -240,6 +240,27 @@ if(BUILD_TESTING)
+@@ -243,6 +243,27 @@ if(BUILD_TESTING)
      # Row 9 hangs if the line callback never returns.
      set_tests_properties(GB1024 GB1024.PlainVGA PROPERTIES TIMEOUT 60)
  
@@ -4372,10 +4439,10 @@ index 000000000..146e639d8
 +}
 diff --git a/tests/video/vid_ibm_ia_test.c b/tests/video/vid_ibm_ia_test.c
 new file mode 100644
-index 000000000..a56f4157d
+index 000000000..4ec59349f
 --- /dev/null
 +++ b/tests/video/vid_ibm_ia_test.c
-@@ -0,0 +1,539 @@
+@@ -0,0 +1,555 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -4613,10 +4680,26 @@ index 000000000..a56f4157d
 +static void
 +test_address(ia_host_t *ia)
 +{
-+    ia_host_io_write(ia, IA_REG_PC_HIGH, 0x1234);
-+    CHECK((ia_host_io_read(ia, IA_REG_PC_HIGH) == 4) && (ia_host_io_read(ia, IA_REG_PC) == 0x1234));
++    ia->running = 0;
++    ia_host_io_write(ia, IA_REG_PC, 0x1234);
++    ia_host_io_write(ia, IA_REG_PC_HIGH, 0x5678);
++    CHECK((ia_host_io_read(ia, IA_REG_PC_HIGH) == 8) && (ia_host_io_read(ia, IA_REG_PC) == 0x1234));
++    ia_host_io_write(ia, IA_REG_PC_HIGH, 0);
 +    ia_host_io_write(ia, IA_REG_PC, 0);
 +    CHECK((ia_host_io_read(ia, IA_REG_PC_HIGH) == 0) && (ia_host_io_read(ia, IA_REG_PC) == 0));
++
++    /* CARD: reading a register from 20h up sets a status bit, but only while the
++       processor runs. */
++    ia_host_io_write(ia, IA_REG_STATUS, 0xffff);
++    ia_host_io_read(ia, 0x20);
++    CHECK(ia_host_io_read(ia, IA_REG_STATUS) == 0);
++    ia->running = 1;
++    ia_host_io_read(ia, 0x1e);
++    CHECK(ia_host_io_read(ia, IA_REG_STATUS) == 0);
++    ia_host_io_read(ia, 0x20);
++    CHECK(ia_host_io_read(ia, IA_REG_STATUS) == IA_STATUS_READ);
++    ia->running = 0;
++    ia_host_io_write(ia, IA_REG_STATUS, 0xffff);
 +
 +    ia_host_io_write(ia, IA_REG_MEMORY, 0xfffd);
 +    CHECK(ia_host_local(ia, 0) == NULL);
@@ -4915,3 +4998,6 @@ index 000000000..a56f4157d
 +    printf("%s\n", failures ? "FAIL" : "PASS");
 +    return failures != 0;
 +}
+-- 
+2.43.0
+
