@@ -43,12 +43,13 @@ enum {
     IA_REG_STATUS     = 0x08, /* interrupt status, write 1 to clear */
     IA_REG_ENABLE     = 0x0a, /* interrupt enable */
     IA_REG_CONTROL    = 0x0c, /* processor control */
-    IA_REG_PC         = 0x10, /* reads the processor's program address, in bytes */
+    IA_REG_PC_HIGH    = 0x0e, /* the processor's program address in bytes: bits 16-19 */
+    IA_REG_PC         = 0x10, /* and bits 0-15. Writing either sets all of it */
     IA_REG_RESET      = 0x1e, /* bit 0 holds the processor and display in reset */
     IA_REG_SPD_DATA   = 0x20, /* the registers of the SPD chip */
     IA_REG_SPD_INDEX  = 0x22,
     IA_REG_MEMORY_BUS = 0x24, /* DRV: 82h; its purpose is not known */
-    IA_REG_MEMORY     = 0x26, /* 3 switches card memory on after a reset */
+    IA_REG_MEMORY     = 0x26, /* bit 1 switches card memory on; DRV writes 3 */
     IA_REG_INDEX      = 0x28, /* the registers of the DS chip; reads its status */
     IA_REG_DATA       = 0x2a
 };
@@ -103,7 +104,11 @@ enum {
 #define IA_DS_MODE_DOUBLED    0x0008 /* every line is shown twice */
 #define IA_DS_MODE_INTERLACED 0x0010
 #define IA_DS_CONTROL_OWN     0x3000 /* none: the VGA picture is passed through. DRV: 1000h for 640x480, 2000h for the other modes */
-#define IA_DS_CONTROL_INVERT  0x0010 /* VGA blanking reads 1 while blanked */
+/* CARD: what the processor sees of the VGA's signals */
+#define IA_DS_CONTROL_INVERT  0x0010 /* blanking reads 1 while blanked */
+#define IA_DS_CONTROL_VSYNC   0x0020 /* vertical sync reads 0 during the pulse */
+#define IA_DS_CONTROL_BLANK   0x0040 /* 0: blanking always reads 0 */
+#define IA_DS_CONTROL_PICTURE 0x0080 /* 0: blanking always reads 1 */
 
 /* SPD registers. */
 #define IA_SPD_PALETTE_INDEX 0

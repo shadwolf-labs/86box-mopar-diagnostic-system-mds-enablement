@@ -204,9 +204,20 @@ test_divide(ia_host_t *ia)
         ia_host_io_write(ia, IA_REG_CONTROL, IA_CONTROL_RUN);
         ia_host_run(ia, 200);
         CHECK(ia->dcp.r[3] == (uint32_t) !enabled);
-        CHECK(ia_host_io_read(ia, IA_REG_STATUS) == (enabled ? IA_STATUS_DIVIDE : 0));
+        CHECK(ia_host_io_read(ia, IA_REG_STATUS) == IA_STATUS_DIVIDE);
         CHECK(ia_host_irq(ia) == enabled);
     }
+    /* CARD: the run bit reads 0. If the status bit is still set, the processor
+       only gets two instructions further. */
+    CHECK(ia_host_io_read(ia, IA_REG_CONTROL) == 0);
+    ia->dcp.pc   = 0;
+    ia->dcp.r[1] = 1;
+    ia_host_io_write(ia, IA_REG_CONTROL, IA_CONTROL_RUN);
+    CHECK((ia->dcp.r[3] == 1) && (ia->dcp.pc == 4));
+    CHECK(ia_host_io_read(ia, IA_REG_CONTROL) == 0);
+    ia->dcp.pc   = 2;
+    ia->dcp.r[3] = 0;
+
     ia_host_io_write(ia, IA_REG_STATUS, IA_STATUS_DIVIDE);
     CHECK(!ia_host_irq(ia));
     ia_host_run(ia, 200);
@@ -217,6 +228,65 @@ test_divide(ia_host_t *ia)
     ia_host_io_write(ia, IA_REG_CONTROL, IA_CONTROL_HALT);
     ia_host_io_write(ia, IA_REG_ENABLE, 0);
     ia_host_io_write(ia, IA_REG_MEMORY, 3);
+}
+
+/* CARD: the program address can be read and set, and only bit 1 of the memory
+   register switches the card memory on. */
+static void
+test_address(ia_host_t *ia)
+{
+    ia_host_io_write(ia, IA_REG_PC_HIGH, 0x1234);
+    CHECK((ia_host_io_read(ia, IA_REG_PC_HIGH) == 4) && (ia_host_io_read(ia, IA_REG_PC) == 0x1234));
+    ia_host_io_write(ia, IA_REG_PC, 0);
+    CHECK((ia_host_io_read(ia, IA_REG_PC_HIGH) == 0) && (ia_host_io_read(ia, IA_REG_PC) == 0));
+
+    ia_host_io_write(ia, IA_REG_MEMORY, 0xfffd);
+    CHECK(ia_host_local(ia, 0) == NULL);
+    ia_host_io_write(ia, IA_REG_MEMORY, 2);
+    CHECK(ia_host_local(ia, 0) != NULL);
+    ia_host_io_write(ia, IA_REG_MEMORY, 3);
+}
+
+/* CARD: calculations with 1-bit pixels, as the real card made them. */
+static void
+test_1bit(ia_host_t *ia)
+{
+    static const struct {
+        uint8_t mix;
+        uint8_t src[4];
+        uint8_t dst[4];
+        uint8_t result[4];
+    } cases[] = {
+        // clang-format off
+        { 17, { 0x84, 0x94, 0x5f, 0x76 }, { 0xfe, 0xe3, 0x81, 0x51 }, { 0x56, 0x71, 0xde, 0x25 } },
+        { 18, { 0x56, 0xf3, 0x63, 0xfc }, { 0x2b, 0x5a, 0xf8, 0xef }, { 0x55, 0xa7, 0x95, 0x33 } },
+        { 19, { 0xff, 0x66, 0xa0, 0x85 }, { 0x1a, 0xee, 0xf8, 0x8b }, { 0x09, 0x44, 0x98, 0xc0 } },
+        { 21, { 0x60, 0x04, 0x4e, 0xd8 }, { 0xb6, 0x83, 0xa6, 0x85 }, { 0x55, 0x40, 0x54, 0x01 } },
+        { 22, { 0x56, 0xd0, 0x2e, 0x38 }, { 0xfd, 0x6f, 0xc0, 0x1b }, { 0x53, 0x47, 0x51, 0x11 } },
+        { 23, { 0x6f, 0xe7, 0xa7, 0x66 }, { 0xf3, 0x69, 0x36, 0x52 }, { 0x81, 0x80, 0x86, 0xd4 } },
+        { 25, { 0x7b, 0xc8, 0x54, 0xa3 }, { 0x6f, 0x69, 0xac, 0x8b }, { 0x1c, 0xaf, 0xf8, 0x28 } },
+        { 26, { 0xae, 0x7d, 0x13, 0xb0 }, { 0xb3, 0x08, 0xa5, 0xe0 }, { 0x15, 0x5b, 0x92, 0x70 } },
+        { 29, { 0xe5, 0x6e, 0xed, 0xd4 }, { 0x88, 0x56, 0x75, 0xd8 }, { 0x16, 0x04, 0x54, 0x06 } },
+        { 30, { 0xfb, 0x73, 0x9f, 0x1e }, { 0xa5, 0x84, 0xb0, 0xd8 }, { 0x15, 0x40, 0x10, 0x45 } },
+        { 31, { 0x10, 0xd1, 0x9e, 0x8f }, { 0xc4, 0x99, 0x7f, 0xa5 }, { 0x82, 0xd5, 0x86, 0xd2 } },
+        // clang-format on
+    };
+
+    ia->dcp_io[IA_PIX_SRC_MODE]   = 0xc03;
+    ia->dcp_io[IA_PIX_DST_MODE]   = 0xc03;
+    ia->dcp_io[IA_PIX_PLANES]     = 0xffffffff;
+    ia->dcp_io[IA_PIX_COMPARE_FN] = 0;
+    for (unsigned i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++) {
+        memcpy(&ia->local[0x100], cases[i].src, 4);
+        memcpy(&ia->local[0x200], cases[i].dst, 4);
+        ia->dcp_io[IA_PIX_FG_MIX] = cases[i].mix;
+        ia->dcp_io[IA_PIX_BG_MIX] = cases[i].mix;
+        ia->dcp_io[IA_PIX_SRC]    = 0x100 * 8;
+        ia->dcp_io[IA_PIX_DST]    = 0x200 * 8;
+        ia_pixel_command(ia, 0x7d, 31);
+        ia_pixel_command(ia, 0x79, 31);
+        CHECK(memcmp(&ia->local[0x200], cases[i].result, 4) == 0);
+    }
 }
 
 /* The display registers, reached from the PC side. */
@@ -455,6 +525,8 @@ main(void)
     test_wide_window(&ia);
     test_watch(&ia);
     test_divide(&ia);
+    test_address(&ia);
+    test_1bit(&ia);
     test_index_step(&ia);
     test_display(&ia);
     test_drawing(&ia);

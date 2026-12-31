@@ -131,6 +131,55 @@ mix_arithmetic(uint32_t function, uint32_t s, uint32_t d, uint32_t max, uint32_t
     }
 }
 
+/* The same at 1 bit per pixel. s and d are whole bytes of 8 pixels.
+
+   CARD: the card has no arithmetic for single bits. It takes the pixels in the
+   low half of the byte as one number of 4 bits, the two above them as one of 2
+   bits, and only the two at the top by themselves, where a sum is one too high.
+   The functions that halve move each number, and the top two pixels together,
+   down by one bit. This gives all 22,528 pixels of 44 random pictures. */
+static uint32_t
+mix_arithmetic_1bit(uint32_t function, uint32_t s, uint32_t d)
+{
+    const int sum = (function & 3) == 3;
+    uint32_t  low;
+    uint32_t  middle;
+    uint32_t  high = (s ^ d) >> 6;
+
+    switch (function) {
+        case 16: /* nothing is compared or limited */
+        case 20:
+            return s;
+        case 24:
+        case 27:
+            return 0xff;
+        case 28:
+            return 0;
+        default:
+            break;
+    }
+
+    if (sum) {
+        low    = s + d;
+        middle = (s >> 4) + (d >> 4);
+        high ^= 3;
+    } else if (function & 1) {
+        low    = s - d;
+        middle = (s >> 4) - (d >> 4);
+    } else {
+        low    = d - s;
+        middle = (d >> 4) - (s >> 4);
+    }
+    low &= 0x0f;
+    middle &= 0x03;
+    if ((function & 7) >= 5) {
+        low >>= 1;
+        middle >>= 1;
+        high = (high >> 1) | (sum ? 2 : 0);
+    }
+    return low | (middle << 4) | (high << 6);
+}
+
 /* Color compare: a pixel is only drawn if what is there now compares in the
    selected way with the compare register. CARD: all eight functions. */
 static int
@@ -160,11 +209,10 @@ compare_allows(uint32_t function, uint32_t d, uint32_t value)
    pointers. The color is given as a whole byte of pixels, from which the one
    at the destination's position is taken; so is the plane mask.
 
-   CARD: there is no arithmetic on 1-bit values. At 1 bit per pixel the card
-   calculates and compares with pairs of pixels as if they were one of 2 bits,
-   and then stores only the bit of the pixel. The pair is as it was before the
-   command, also if its other half has just been drawn: ia->pair_old holds the
-   byte that the last pixel was in. */
+   CARD: at 1 bit per pixel the card compares pairs of pixels as if they were one
+   of 2 bits, and calculates with whole bytes; then it stores only the bit of the
+   pixel. The other pixels count as they were before the command, also if they
+   have just been drawn: ia->pair_old holds the byte that the last pixel was in. */
 static void
 put_pixel(ia_host_t *ia, uint32_t color, uint32_t function)
 {
@@ -207,19 +255,15 @@ put_pixel(ia_host_t *ia, uint32_t color, uint32_t function)
         return;
 
     function &= 31;
-    /* CARD: at 1 bit some of them do not compare or limit anything. */
-    if (written != max) {
-        if ((function == 16) || (function == 20))
-            function = 5;
-        else if ((function == 24) || (function == 27))
-            function = 15;
-        else if ((function == 25) || (function == 26))
-            function -= 8;
+    if (function < 16)
+        val = mix_logic(function, s, d);
+    else if (written == max)
+        val = mix_arithmetic(function, s, d, max, planes);
+    else {
+        planes = ia->dcp_io[IA_PIX_PLANES] & 0xff;
+        val    = mix_arithmetic_1bit(function, color & planes, old & planes) >> pos;
+        planes >>= pos;
     }
-    val = (function < 16) ? mix_logic(function, s, d) : mix_arithmetic(function, s, d, max, planes);
-    /* CARD: at 1 bit the functions that halve leave the pair's high bit 0. */
-    if ((written != max) && (function >= 16) && ((function & 7) >= 5))
-        val &= 1;
     planes &= written;
     *p = (*p & ~(planes << pos)) | ((val & planes) << pos);
 }
@@ -244,22 +288,26 @@ repeat(uint32_t data, int bpp)
     return data;
 }
 
-/* The same as repeat() for one of a run of pixels. At 1 bit per pixel the byte
-   repeats a pair: the pixel and its other half, which is the next or the last
-   one of the run. */
+/* The byte of pixels for one of a run, whose value is data. At 1 bit per pixel
+   its neighbors in the byte count too (see put_pixel). They are the pixels
+   before and after it in the run: bit i of near is the pixel i - 8 further. */
 static uint32_t
-repeat_pair(const ia_host_t *ia, uint32_t data, uint32_t last, uint32_t next)
+repeat_run(const ia_host_t *ia, uint32_t data, uint32_t near)
 {
-    const uint32_t mode = ia->dcp_io[IA_PIX_DST_MODE];
-    const uint32_t odd  = ia->dcp_io[IA_PIX_DST] & 1; /* the low bit of a pair */
+    const uint32_t mode   = ia->dcp_io[IA_PIX_DST_MODE];
+    const int      column = ia->dcp_io[IA_PIX_DST] & 7;
+    uint32_t       byte   = 0;
 
     if (PIXELS_LOG2(mode) != 0)
         return repeat(data, 1 << PIXELS_LOG2(mode));
     if ((mode & (IA_MODE_AXIAL | IA_MODE_X_MAJOR)) != (IA_MODE_AXIAL | IA_MODE_X_MAJOR))
-        last = next = data; /* not a horizontal run */
-    if (odd ^ !!(mode & IA_MODE_X_NEG))
-        next = last;
-    return repeat(odd ? (((next & 1) << 1) | (data & 1)) : (((data & 1) << 1) | (next & 1)), 2);
+        return repeat(data, 1); /* not a horizontal run */
+    for (int i = 0; i < 8; i++) {
+        const int further = (mode & IA_MODE_X_NEG) ? (column - i) : (i - column);
+
+        byte |= ((near >> (8 + further)) & 1) << (7 - i);
+    }
+    return byte;
 }
 
 /* Draw a given byte of pixels; the mode register still selects the mix. */
@@ -339,9 +387,13 @@ draw_pattern(ia_host_t *ia, uint32_t count)
     for (uint32_t i = 0; i < count; i++) {
         const uint32_t bit = pattern >> 15;
 
-        if (PIXELS_LOG2(mode) == 0)
-            put_pixel(ia, repeat_pair(ia, bit, pattern, pattern >> 14), ia->dcp_io[IA_PIX_BG_MIX]);
-        else
+        if (PIXELS_LOG2(mode) == 0) {
+            uint32_t near = 0;
+
+            for (int k = 0; k < 16; k++)
+                near |= ((pattern >> ((7 - k) & 15)) & 1) << k;
+            put_pixel(ia, repeat_run(ia, bit, near), ia->dcp_io[IA_PIX_BG_MIX]);
+        } else
             draw(ia, bit);
         pattern = ((pattern << 1) | bit) & 0xffff;
         step(ia, IA_PIX_DST, mode);
@@ -459,7 +511,12 @@ ia_pixel_command(ia_host_t *ia, uint8_t reg, uint32_t val)
             for (uint32_t i = 0; i < count; i++) {
                 const uint32_t at   = ia->run_first + i;
                 const uint32_t mask = ia->run_size - 1;
-                uint32_t       data = repeat_pair(ia, ia->pixel_run[at & mask], ia->pixel_run[(at - 1) & mask], ia->pixel_run[(at + 1) & mask]);
+                uint32_t       near = 0;
+                uint32_t       data;
+
+                for (uint32_t k = 0; k < 16; k++)
+                    near |= (uint32_t) (ia->pixel_run[(at + k - 8) & mask] & 1) << k;
+                data = repeat_run(ia, ia->pixel_run[at & mask], near);
 
                 /* CARD: 1-bit pixels become all ones, whatever they were, if
                    they are copied to larger ones. */

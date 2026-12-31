@@ -370,8 +370,16 @@ op_shift(dcp_t *dcp, int row, int r, uint32_t n)
     int            carry  = 0;
 
     dcp->shifted = old;
-    if (row == 6)
-        return; /* no other effect */
+    /* CARD: a product read after a shift no longer brings its conditions. */
+    dcp->unit_lt       = 0;
+    dcp->unit_overflow = 0;
+    if (row == 6) {
+        /* CARD: changes no register. Signed comparison is worked out again
+           from the sign and the overflow, which a load leaves otherwise. */
+        dcp->lt = dcp->neg ^ dcp->overflow;
+        dcp->gt = !dcp->lt && !dcp->eq;
+        return;
+    }
 
     n &= 31;
     if (n != 0) {

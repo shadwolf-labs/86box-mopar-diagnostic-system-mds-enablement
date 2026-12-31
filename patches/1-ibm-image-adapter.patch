@@ -195,10 +195,10 @@ index 000000000..4d75fdd9a
 +#endif /*VIDEO_IBM_IA_H*/
 diff --git a/src/include/86box/vid_ibm_ia_host.h b/src/include/86box/vid_ibm_ia_host.h
 new file mode 100644
-index 000000000..c22498738
+index 000000000..8d861baa2
 --- /dev/null
 +++ b/src/include/86box/vid_ibm_ia_host.h
-@@ -0,0 +1,235 @@
+@@ -0,0 +1,240 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -244,12 +244,13 @@ index 000000000..c22498738
 +    IA_REG_STATUS     = 0x08, /* interrupt status, write 1 to clear */
 +    IA_REG_ENABLE     = 0x0a, /* interrupt enable */
 +    IA_REG_CONTROL    = 0x0c, /* processor control */
-+    IA_REG_PC         = 0x10, /* reads the processor's program address, in bytes */
++    IA_REG_PC_HIGH    = 0x0e, /* the processor's program address in bytes: bits 16-19 */
++    IA_REG_PC         = 0x10, /* and bits 0-15. Writing either sets all of it */
 +    IA_REG_RESET      = 0x1e, /* bit 0 holds the processor and display in reset */
 +    IA_REG_SPD_DATA   = 0x20, /* the registers of the SPD chip */
 +    IA_REG_SPD_INDEX  = 0x22,
 +    IA_REG_MEMORY_BUS = 0x24, /* DRV: 82h; its purpose is not known */
-+    IA_REG_MEMORY     = 0x26, /* 3 switches card memory on after a reset */
++    IA_REG_MEMORY     = 0x26, /* bit 1 switches card memory on; DRV writes 3 */
 +    IA_REG_INDEX      = 0x28, /* the registers of the DS chip; reads its status */
 +    IA_REG_DATA       = 0x2a
 +};
@@ -304,7 +305,11 @@ index 000000000..c22498738
 +#define IA_DS_MODE_DOUBLED    0x0008 /* every line is shown twice */
 +#define IA_DS_MODE_INTERLACED 0x0010
 +#define IA_DS_CONTROL_OWN     0x3000 /* none: the VGA picture is passed through. DRV: 1000h for 640x480, 2000h for the other modes */
-+#define IA_DS_CONTROL_INVERT  0x0010 /* VGA blanking reads 1 while blanked */
++/* CARD: what the processor sees of the VGA's signals */
++#define IA_DS_CONTROL_INVERT  0x0010 /* blanking reads 1 while blanked */
++#define IA_DS_CONTROL_VSYNC   0x0020 /* vertical sync reads 0 during the pulse */
++#define IA_DS_CONTROL_BLANK   0x0040 /* 0: blanking always reads 0 */
++#define IA_DS_CONTROL_PICTURE 0x0080 /* 0: blanking always reads 1 */
 +
 +/* SPD registers. */
 +#define IA_SPD_PALETTE_INDEX 0
@@ -705,10 +710,10 @@ index 5489ffedd..0339fedae 100644
      vid_xga.c
 diff --git a/src/video/vid_ibm_dcp.c b/src/video/vid_ibm_dcp.c
 new file mode 100644
-index 000000000..680cbbf4c
+index 000000000..03b0e3eb4
 --- /dev/null
 +++ b/src/video/vid_ibm_dcp.c
-@@ -0,0 +1,976 @@
+@@ -0,0 +1,984 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -1081,8 +1086,16 @@ index 000000000..680cbbf4c
 +    int            carry  = 0;
 +
 +    dcp->shifted = old;
-+    if (row == 6)
-+        return; /* no other effect */
++    /* CARD: a product read after a shift no longer brings its conditions. */
++    dcp->unit_lt       = 0;
++    dcp->unit_overflow = 0;
++    if (row == 6) {
++        /* CARD: changes no register. Signed comparison is worked out again
++           from the sign and the overflow, which a load leaves otherwise. */
++        dcp->lt = dcp->neg ^ dcp->overflow;
++        dcp->gt = !dcp->lt && !dcp->eq;
++        return;
++    }
 +
 +    n &= 31;
 +    if (n != 0) {
@@ -2360,10 +2373,10 @@ index 000000000..4632d5cd2
 +}
 diff --git a/src/video/vid_ibm_ia_host.c b/src/video/vid_ibm_ia_host.c
 new file mode 100644
-index 000000000..20321ec99
+index 000000000..e1100d02c
 --- /dev/null
 +++ b/src/video/vid_ibm_ia_host.c
-@@ -0,0 +1,1085 @@
+@@ -0,0 +1,1135 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -2442,8 +2455,8 @@ index 000000000..20321ec99
 +
 +/* The byte of card memory at an address, or NULL if nothing answers there: in a
 +   missing bank, and everywhere before the PC has switched the memory on. CARD:
-+   a reset through IA_REG_RESET switches it off, and writing 3 to IA_REG_MEMORY
-+   on again; the contents stay. Other values were not tried. */
++   a reset through IA_REG_RESET switches it off, and writing IA_REG_MEMORY with
++   bit 1 set on again; the contents stay. */
 +uint8_t *
 +ia_host_local(ia_host_t *ia, uint32_t addr)
 +{
@@ -2709,6 +2722,9 @@ index 000000000..20321ec99
 +    const uint32_t line    = (uint32_t) (pixels / columns);
 +    uint16_t       val     = index & 0x3f;
 +
++    /* CARD: after a reset, until a mode is set, no signal shows here. */
++    if (ia->ds_reg[IA_DS_ALL_LINES] == 0)
++        return val;
 +    if ((ia->frame_count + (pos >= ia->frame_cycles)) & 1)
 +        val |= IA_DS_STATUS_FIELD;
 +    if ((pos % ia->frame_cycles) >= ia->frame_active)
@@ -2843,7 +2859,32 @@ index 000000000..20321ec99
 +        ia->dcp.clock = ia->drawing_done;
 +}
 +
-+/* Local I/O. Locations that are not listed read back what was written. */
++/* What a location without a function reads back. CARD: most hold 16 bits, some
++   fewer, and those that only control drawing cannot be read. */
++static uint32_t
++ia_dcp_io_held(const ia_host_t *ia, uint8_t reg)
++{
++    const uint32_t val = ia->dcp_io[reg];
++
++    switch (reg) {
++        case 0x0a:
++            return 0x1e;
++        case 0x0b:
++            return val & 0x1fbf;
++        case 0x0e:
++            return val & 0x7f;
++        case 0x45:
++            return val & 0x7fff;
++        case 0x46:
++            return val & 0xffff;
++        default:
++            if ((reg >= 0x12) && (reg < 0x40))
++                return val & 0xffff;
++            return ((reg >= 0x40) && (reg < 0x60)) ? 0 : val;
++    }
++}
++
++/* Local I/O. */
 +static uint32_t
 +ia_dcp_io_read(void *priv, uint8_t reg)
 +{
@@ -2869,18 +2910,18 @@ index 000000000..20321ec99
 +        case 0x49:
 +        case 0x4a:
 +        case 0x4b:
-+            return ia->dcp_io[IA_PIX_DST];
++            return ia->dcp_io[IA_PIX_DST] & 0x07ffffff; /* a pixel address */
 +        case IA_PIX_SRC:
 +        case 0x4d:
 +        case 0x4e:
 +        case 0x4f:
-+            return ia->dcp_io[IA_PIX_SRC];
++            return ia->dcp_io[IA_PIX_SRC] & 0x07ffffff;
 +        case 0x6c: /* reading these also moves the source pointer */
 +        case 0x6d:
 +        case 0x6e:
 +            return ia_pixel_read(ia, reg);
 +        default:
-+            return ia->dcp_io[reg];
++            return ia_dcp_io_held(ia, reg);
 +    }
 +}
 +
@@ -2912,8 +2953,9 @@ index 000000000..20321ec99
 +
 +/* External branch conditions. 10 stays true until the PC has taken the last
 +   interrupt (DRV: the ROM's test programs wait for that). CARD: 13 and 15 are
-+   the blanking and vertical sync of the VGA. 11 and 12 were always true and 14
-+   false.
++   the blanking and vertical sync of the VGA; four bits of a register of the DS
++   chip change how they read. 11 was always true and 14 false. 12 was true in one
++   test and false in another; no software is known to use it.
 +
 +   There is none for the palette of the VGA, which is followed in another way;
 +   see ia_host_watch(). */
@@ -2932,17 +2974,18 @@ index 000000000..20321ec99
 +        case 12:
 +            return 1;
 +        case 13:
-+            if (ia->vga.width == 0)
++            if (!(ia->ds_reg[IA_DS_CONTROL] & IA_DS_CONTROL_PICTURE))
++                return 1;
++            if (!(ia->ds_reg[IA_DS_CONTROL] & IA_DS_CONTROL_BLANK) || (ia->vga.width == 0))
 +                return 0;
 +            now    = vga_now(ia);
 +            active = ((int) (now / VGA_LINE_CYCLES) < ia->vga.lines) && ((now % VGA_LINE_CYCLES) >= VGA_BLANK);
 +            /* DRV: the program sets this bit before it looks for blanking. */
 +            return (ia->ds_reg[IA_DS_CONTROL] & IA_DS_CONTROL_INVERT) ? !active : active;
 +        case 15:
-+            if (ia->vga.width == 0)
-+                return 0;
-+            line = vga_now(ia) / VGA_LINE_CYCLES - ia->vga.lines;
-+            return (line >= VGA_SYNC_AFTER) && (line < (VGA_SYNC_AFTER + 2));
++            line   = vga_now(ia) / VGA_LINE_CYCLES - ia->vga.lines;
++            active = (ia->vga.width != 0) && (line >= VGA_SYNC_AFTER) && (line < (VGA_SYNC_AFTER + 2));
++            return (ia->ds_reg[IA_DS_CONTROL] & IA_DS_CONTROL_VSYNC) ? !active : active;
 +        default:
 +            return 0;
 +    }
@@ -2954,9 +2997,9 @@ index 000000000..20321ec99
 +    ia_pixel_line_step((ia_host_t *) priv, diagonal);
 +}
 +
-+/* CARD: if the PC has enabled it, a division by 0 stops the processor and
-+   interrupts the PC through bit 2 of the status register. Otherwise the program
-+   just goes on. DRV: the PC clears the bit and writes the run bit again to let
++/* CARD: a division by 0 sets bit 2 of the status register. If the PC has enabled
++   that bit it also stops the processor and interrupts the PC; otherwise the
++   program just goes on. DRV: the PC clears the bit and writes the run bit again to let
 +   the processor continue.
 +
 +   The program of IBM's later drivers does this on purpose. The ordinary
@@ -2968,10 +3011,11 @@ index 000000000..20321ec99
 +{
 +    ia_host_t *ia = (ia_host_t *) priv;
 +
++    ia_host_raise(ia, IA_STATUS_DIVIDE);
 +    if (!(ia->regs[IA_REG_ENABLE / 2] & IA_STATUS_DIVIDE))
 +        return;
-+    ia_host_raise(ia, IA_STATUS_DIVIDE);
 +    ia->dcp.stop = DCP_STOP_DIVIDE;
++    ia->running  = 0; /* CARD: the run bit reads 0 */
 +}
 +
 +int
@@ -3174,8 +3218,11 @@ index 000000000..20321ec99
 +            if (ia->drawing_hung)
 +                return ia->regs[offset / 2];
 +            return ia->running ? IA_CONTROL_RUN : 0;
-+        case IA_REG_PC: /* CARD: follows the running program */
-+            return ia->dcp.pc & 0xffff;
++        case IA_REG_PC_HIGH:
++            return (ia->dcp.pc >> 16) & 0x0f;
++        case IA_REG_PC: /* CARD: follows the running program. If a division has
++                           stopped it, two more words have been fetched */
++            return (ia->dcp.pc + ((ia->dcp.stop == DCP_STOP_DIVIDE) ? 4 : 0)) & 0xffff;
 +        case IA_REG_DATA:
 +            return ds_read(ia, &ia->ds_host_index);
 +        case IA_REG_INDEX:
@@ -3184,8 +3231,8 @@ index 000000000..20321ec99
 +            return monitor_pins(ia);
 +        case IA_REG_SPD_DATA:
 +            return spd_read(ia, ia->regs[IA_REG_SPD_INDEX / 2] & 0xff);
-+        default:
-+            return ia->regs[offset / 2];
++        default: /* CARD: the others from 24h up cannot be read back */
++            return (offset < IA_REG_MEMORY_BUS) ? ia->regs[offset / 2] : 0;
 +    }
 +}
 +
@@ -3214,6 +3261,7 @@ index 000000000..20321ec99
 +                ia->drawing_hung   = 0;
 +                dcp_reset(&ia->dcp);
 +                memset(ia->ds_reg, 0, sizeof(ia->ds_reg));
++                ia->ds_host_index           = 0;
 +                ia->ds_reg[IA_DS_CONTROL]   = 0x00c0; /* CARD */
 +                ia->regs[IA_REG_STATUS / 2] = 0;      /* an inference: the later drivers rely on it */
 +            }
@@ -3223,8 +3271,17 @@ index 000000000..20321ec99
 +               ATTN and writes it back, and CARD stops answering if the run
 +               bit is missing. Running again resumes, it does not reset. */
 +            ia->running = (val & (IA_CONTROL_RUN | IA_CONTROL_HALT)) == IA_CONTROL_RUN;
-+            if (ia->running && (ia->dcp.stop == DCP_STOP_DIVIDE))
++            if (ia->running && (ia->dcp.stop == DCP_STOP_DIVIDE)) {
 +                ia->dcp.stop = DCP_RUNNING;
++                /* CARD: if the PC has not cleared the status bit first, it stops
++                   again after two instructions. */
++                if (ia->regs[IA_REG_STATUS / 2] & ia->regs[IA_REG_ENABLE / 2] & IA_STATUS_DIVIDE) {
++                    dcp_run(&ia->dcp, 1);
++                    dcp_run(&ia->dcp, 1);
++                    ia->dcp.stop = DCP_STOP_DIVIDE;
++                    ia->running  = 0;
++                }
++            }
 +            if (val & IA_CONTROL_ATTN)
 +                dcp_attention(&ia->dcp);
 +            break;
@@ -3233,7 +3290,13 @@ index 000000000..20321ec99
 +            ia->local_last[1] = val >> 8;
 +            break;
 +        case IA_REG_MEMORY:
-+            ia->memory_on = !!val;
++            ia->local_last[0] = val & 0xff;
++            ia->local_last[1] = val >> 8;
++            ia->memory_on     = !!(val & 2); /* CARD: no other bit does it */
++            break;
++        case IA_REG_PC_HIGH: /* CARD: the 16 bits written go to both parts */
++        case IA_REG_PC:
++            ia->dcp.pc = ((uint32_t) (val & 0x0f) << 16) | (val & 0xfffe);
 +            break;
 +        case IA_REG_DATA:
 +            ds_write(ia, &ia->ds_host_index, val);
@@ -3451,10 +3514,10 @@ index 000000000..20321ec99
 +}
 diff --git a/src/video/vid_ibm_ia_pixel.c b/src/video/vid_ibm_ia_pixel.c
 new file mode 100644
-index 000000000..18a8727a5
+index 000000000..4ce0f745d
 --- /dev/null
 +++ b/src/video/vid_ibm_ia_pixel.c
-@@ -0,0 +1,499 @@
+@@ -0,0 +1,556 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -3588,6 +3651,55 @@ index 000000000..18a8727a5
 +    }
 +}
 +
++/* The same at 1 bit per pixel. s and d are whole bytes of 8 pixels.
++
++   CARD: the card has no arithmetic for single bits. It takes the pixels in the
++   low half of the byte as one number of 4 bits, the two above them as one of 2
++   bits, and only the two at the top by themselves, where a sum is one too high.
++   The functions that halve move each number, and the top two pixels together,
++   down by one bit. This gives all 22,528 pixels of 44 random pictures. */
++static uint32_t
++mix_arithmetic_1bit(uint32_t function, uint32_t s, uint32_t d)
++{
++    const int sum = (function & 3) == 3;
++    uint32_t  low;
++    uint32_t  middle;
++    uint32_t  high = (s ^ d) >> 6;
++
++    switch (function) {
++        case 16: /* nothing is compared or limited */
++        case 20:
++            return s;
++        case 24:
++        case 27:
++            return 0xff;
++        case 28:
++            return 0;
++        default:
++            break;
++    }
++
++    if (sum) {
++        low    = s + d;
++        middle = (s >> 4) + (d >> 4);
++        high ^= 3;
++    } else if (function & 1) {
++        low    = s - d;
++        middle = (s >> 4) - (d >> 4);
++    } else {
++        low    = d - s;
++        middle = (d >> 4) - (s >> 4);
++    }
++    low &= 0x0f;
++    middle &= 0x03;
++    if ((function & 7) >= 5) {
++        low >>= 1;
++        middle >>= 1;
++        high = (high >> 1) | (sum ? 2 : 0);
++    }
++    return low | (middle << 4) | (high << 6);
++}
++
 +/* Color compare: a pixel is only drawn if what is there now compares in the
 +   selected way with the compare register. CARD: all eight functions. */
 +static int
@@ -3617,11 +3729,10 @@ index 000000000..18a8727a5
 +   pointers. The color is given as a whole byte of pixels, from which the one
 +   at the destination's position is taken; so is the plane mask.
 +
-+   CARD: there is no arithmetic on 1-bit values. At 1 bit per pixel the card
-+   calculates and compares with pairs of pixels as if they were one of 2 bits,
-+   and then stores only the bit of the pixel. The pair is as it was before the
-+   command, also if its other half has just been drawn: ia->pair_old holds the
-+   byte that the last pixel was in. */
++   CARD: at 1 bit per pixel the card compares pairs of pixels as if they were one
++   of 2 bits, and calculates with whole bytes; then it stores only the bit of the
++   pixel. The other pixels count as they were before the command, also if they
++   have just been drawn: ia->pair_old holds the byte that the last pixel was in. */
 +static void
 +put_pixel(ia_host_t *ia, uint32_t color, uint32_t function)
 +{
@@ -3664,19 +3775,15 @@ index 000000000..18a8727a5
 +        return;
 +
 +    function &= 31;
-+    /* CARD: at 1 bit some of them do not compare or limit anything. */
-+    if (written != max) {
-+        if ((function == 16) || (function == 20))
-+            function = 5;
-+        else if ((function == 24) || (function == 27))
-+            function = 15;
-+        else if ((function == 25) || (function == 26))
-+            function -= 8;
++    if (function < 16)
++        val = mix_logic(function, s, d);
++    else if (written == max)
++        val = mix_arithmetic(function, s, d, max, planes);
++    else {
++        planes = ia->dcp_io[IA_PIX_PLANES] & 0xff;
++        val    = mix_arithmetic_1bit(function, color & planes, old & planes) >> pos;
++        planes >>= pos;
 +    }
-+    val = (function < 16) ? mix_logic(function, s, d) : mix_arithmetic(function, s, d, max, planes);
-+    /* CARD: at 1 bit the functions that halve leave the pair's high bit 0. */
-+    if ((written != max) && (function >= 16) && ((function & 7) >= 5))
-+        val &= 1;
 +    planes &= written;
 +    *p = (*p & ~(planes << pos)) | ((val & planes) << pos);
 +}
@@ -3701,22 +3808,26 @@ index 000000000..18a8727a5
 +    return data;
 +}
 +
-+/* The same as repeat() for one of a run of pixels. At 1 bit per pixel the byte
-+   repeats a pair: the pixel and its other half, which is the next or the last
-+   one of the run. */
++/* The byte of pixels for one of a run, whose value is data. At 1 bit per pixel
++   its neighbors in the byte count too (see put_pixel). They are the pixels
++   before and after it in the run: bit i of near is the pixel i - 8 further. */
 +static uint32_t
-+repeat_pair(const ia_host_t *ia, uint32_t data, uint32_t last, uint32_t next)
++repeat_run(const ia_host_t *ia, uint32_t data, uint32_t near)
 +{
-+    const uint32_t mode = ia->dcp_io[IA_PIX_DST_MODE];
-+    const uint32_t odd  = ia->dcp_io[IA_PIX_DST] & 1; /* the low bit of a pair */
++    const uint32_t mode   = ia->dcp_io[IA_PIX_DST_MODE];
++    const int      column = ia->dcp_io[IA_PIX_DST] & 7;
++    uint32_t       byte   = 0;
 +
 +    if (PIXELS_LOG2(mode) != 0)
 +        return repeat(data, 1 << PIXELS_LOG2(mode));
 +    if ((mode & (IA_MODE_AXIAL | IA_MODE_X_MAJOR)) != (IA_MODE_AXIAL | IA_MODE_X_MAJOR))
-+        last = next = data; /* not a horizontal run */
-+    if (odd ^ !!(mode & IA_MODE_X_NEG))
-+        next = last;
-+    return repeat(odd ? (((next & 1) << 1) | (data & 1)) : (((data & 1) << 1) | (next & 1)), 2);
++        return repeat(data, 1); /* not a horizontal run */
++    for (int i = 0; i < 8; i++) {
++        const int further = (mode & IA_MODE_X_NEG) ? (column - i) : (i - column);
++
++        byte |= ((near >> (8 + further)) & 1) << (7 - i);
++    }
++    return byte;
 +}
 +
 +/* Draw a given byte of pixels; the mode register still selects the mix. */
@@ -3796,9 +3907,13 @@ index 000000000..18a8727a5
 +    for (uint32_t i = 0; i < count; i++) {
 +        const uint32_t bit = pattern >> 15;
 +
-+        if (PIXELS_LOG2(mode) == 0)
-+            put_pixel(ia, repeat_pair(ia, bit, pattern, pattern >> 14), ia->dcp_io[IA_PIX_BG_MIX]);
-+        else
++        if (PIXELS_LOG2(mode) == 0) {
++            uint32_t near = 0;
++
++            for (int k = 0; k < 16; k++)
++                near |= ((pattern >> ((7 - k) & 15)) & 1) << k;
++            put_pixel(ia, repeat_run(ia, bit, near), ia->dcp_io[IA_PIX_BG_MIX]);
++        } else
 +            draw(ia, bit);
 +        pattern = ((pattern << 1) | bit) & 0xffff;
 +        step(ia, IA_PIX_DST, mode);
@@ -3916,7 +4031,12 @@ index 000000000..18a8727a5
 +            for (uint32_t i = 0; i < count; i++) {
 +                const uint32_t at   = ia->run_first + i;
 +                const uint32_t mask = ia->run_size - 1;
-+                uint32_t       data = repeat_pair(ia, ia->pixel_run[at & mask], ia->pixel_run[(at - 1) & mask], ia->pixel_run[(at + 1) & mask]);
++                uint32_t       near = 0;
++                uint32_t       data;
++
++                for (uint32_t k = 0; k < 16; k++)
++                    near |= (uint32_t) (ia->pixel_run[(at + k - 8) & mask] & 1) << k;
++                data = repeat_run(ia, ia->pixel_run[at & mask], near);
 +
 +                /* CARD: 1-bit pixels become all ones, whatever they were, if
 +                   they are copied to larger ones. */
@@ -4252,10 +4372,10 @@ index 000000000..146e639d8
 +}
 diff --git a/tests/video/vid_ibm_ia_test.c b/tests/video/vid_ibm_ia_test.c
 new file mode 100644
-index 000000000..6aab75481
+index 000000000..a56f4157d
 --- /dev/null
 +++ b/tests/video/vid_ibm_ia_test.c
-@@ -0,0 +1,467 @@
+@@ -0,0 +1,539 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -4462,9 +4582,20 @@ index 000000000..6aab75481
 +        ia_host_io_write(ia, IA_REG_CONTROL, IA_CONTROL_RUN);
 +        ia_host_run(ia, 200);
 +        CHECK(ia->dcp.r[3] == (uint32_t) !enabled);
-+        CHECK(ia_host_io_read(ia, IA_REG_STATUS) == (enabled ? IA_STATUS_DIVIDE : 0));
++        CHECK(ia_host_io_read(ia, IA_REG_STATUS) == IA_STATUS_DIVIDE);
 +        CHECK(ia_host_irq(ia) == enabled);
 +    }
++    /* CARD: the run bit reads 0. If the status bit is still set, the processor
++       only gets two instructions further. */
++    CHECK(ia_host_io_read(ia, IA_REG_CONTROL) == 0);
++    ia->dcp.pc   = 0;
++    ia->dcp.r[1] = 1;
++    ia_host_io_write(ia, IA_REG_CONTROL, IA_CONTROL_RUN);
++    CHECK((ia->dcp.r[3] == 1) && (ia->dcp.pc == 4));
++    CHECK(ia_host_io_read(ia, IA_REG_CONTROL) == 0);
++    ia->dcp.pc   = 2;
++    ia->dcp.r[3] = 0;
++
 +    ia_host_io_write(ia, IA_REG_STATUS, IA_STATUS_DIVIDE);
 +    CHECK(!ia_host_irq(ia));
 +    ia_host_run(ia, 200);
@@ -4475,6 +4606,65 @@ index 000000000..6aab75481
 +    ia_host_io_write(ia, IA_REG_CONTROL, IA_CONTROL_HALT);
 +    ia_host_io_write(ia, IA_REG_ENABLE, 0);
 +    ia_host_io_write(ia, IA_REG_MEMORY, 3);
++}
++
++/* CARD: the program address can be read and set, and only bit 1 of the memory
++   register switches the card memory on. */
++static void
++test_address(ia_host_t *ia)
++{
++    ia_host_io_write(ia, IA_REG_PC_HIGH, 0x1234);
++    CHECK((ia_host_io_read(ia, IA_REG_PC_HIGH) == 4) && (ia_host_io_read(ia, IA_REG_PC) == 0x1234));
++    ia_host_io_write(ia, IA_REG_PC, 0);
++    CHECK((ia_host_io_read(ia, IA_REG_PC_HIGH) == 0) && (ia_host_io_read(ia, IA_REG_PC) == 0));
++
++    ia_host_io_write(ia, IA_REG_MEMORY, 0xfffd);
++    CHECK(ia_host_local(ia, 0) == NULL);
++    ia_host_io_write(ia, IA_REG_MEMORY, 2);
++    CHECK(ia_host_local(ia, 0) != NULL);
++    ia_host_io_write(ia, IA_REG_MEMORY, 3);
++}
++
++/* CARD: calculations with 1-bit pixels, as the real card made them. */
++static void
++test_1bit(ia_host_t *ia)
++{
++    static const struct {
++        uint8_t mix;
++        uint8_t src[4];
++        uint8_t dst[4];
++        uint8_t result[4];
++    } cases[] = {
++        // clang-format off
++        { 17, { 0x84, 0x94, 0x5f, 0x76 }, { 0xfe, 0xe3, 0x81, 0x51 }, { 0x56, 0x71, 0xde, 0x25 } },
++        { 18, { 0x56, 0xf3, 0x63, 0xfc }, { 0x2b, 0x5a, 0xf8, 0xef }, { 0x55, 0xa7, 0x95, 0x33 } },
++        { 19, { 0xff, 0x66, 0xa0, 0x85 }, { 0x1a, 0xee, 0xf8, 0x8b }, { 0x09, 0x44, 0x98, 0xc0 } },
++        { 21, { 0x60, 0x04, 0x4e, 0xd8 }, { 0xb6, 0x83, 0xa6, 0x85 }, { 0x55, 0x40, 0x54, 0x01 } },
++        { 22, { 0x56, 0xd0, 0x2e, 0x38 }, { 0xfd, 0x6f, 0xc0, 0x1b }, { 0x53, 0x47, 0x51, 0x11 } },
++        { 23, { 0x6f, 0xe7, 0xa7, 0x66 }, { 0xf3, 0x69, 0x36, 0x52 }, { 0x81, 0x80, 0x86, 0xd4 } },
++        { 25, { 0x7b, 0xc8, 0x54, 0xa3 }, { 0x6f, 0x69, 0xac, 0x8b }, { 0x1c, 0xaf, 0xf8, 0x28 } },
++        { 26, { 0xae, 0x7d, 0x13, 0xb0 }, { 0xb3, 0x08, 0xa5, 0xe0 }, { 0x15, 0x5b, 0x92, 0x70 } },
++        { 29, { 0xe5, 0x6e, 0xed, 0xd4 }, { 0x88, 0x56, 0x75, 0xd8 }, { 0x16, 0x04, 0x54, 0x06 } },
++        { 30, { 0xfb, 0x73, 0x9f, 0x1e }, { 0xa5, 0x84, 0xb0, 0xd8 }, { 0x15, 0x40, 0x10, 0x45 } },
++        { 31, { 0x10, 0xd1, 0x9e, 0x8f }, { 0xc4, 0x99, 0x7f, 0xa5 }, { 0x82, 0xd5, 0x86, 0xd2 } },
++        // clang-format on
++    };
++
++    ia->dcp_io[IA_PIX_SRC_MODE]   = 0xc03;
++    ia->dcp_io[IA_PIX_DST_MODE]   = 0xc03;
++    ia->dcp_io[IA_PIX_PLANES]     = 0xffffffff;
++    ia->dcp_io[IA_PIX_COMPARE_FN] = 0;
++    for (unsigned i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++) {
++        memcpy(&ia->local[0x100], cases[i].src, 4);
++        memcpy(&ia->local[0x200], cases[i].dst, 4);
++        ia->dcp_io[IA_PIX_FG_MIX] = cases[i].mix;
++        ia->dcp_io[IA_PIX_BG_MIX] = cases[i].mix;
++        ia->dcp_io[IA_PIX_SRC]    = 0x100 * 8;
++        ia->dcp_io[IA_PIX_DST]    = 0x200 * 8;
++        ia_pixel_command(ia, 0x7d, 31);
++        ia_pixel_command(ia, 0x79, 31);
++        CHECK(memcmp(&ia->local[0x200], cases[i].result, 4) == 0);
++    }
 +}
 +
 +/* The display registers, reached from the PC side. */
@@ -4713,6 +4903,8 @@ index 000000000..6aab75481
 +    test_wide_window(&ia);
 +    test_watch(&ia);
 +    test_divide(&ia);
++    test_address(&ia);
++    test_1bit(&ia);
 +    test_index_step(&ia);
 +    test_display(&ia);
 +    test_drawing(&ia);

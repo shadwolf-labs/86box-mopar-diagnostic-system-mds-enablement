@@ -36,8 +36,10 @@ ardent-tool.com/video/Image.html (photos and part list).
 | Mixes, color compare, other pixel sizes | 244 of 244 |
 | Single processor instructions | 1,926 of 1,952 |
 | Multiply and divide | 216 of 216 |
-| **Test of 28 December 2026** (below) | 3,521 of 3,535 |
+| **Test of 28 December 2026** (below) | 3,524 of 3,535 |
 | Conditions 8 to 12 and 14 after many instructions (29 December 2026) | 2,016 of 2,016 |
+| Drawing with 1-bit pixels, 16 mixes (29 December 2026) | 320 of 320 |
+| The same on random pictures, 11 mixes (30 December 2026) | 176 of 176 |
 | Checksums of the displayed picture | 37 of 39, but only 3 different values among them; also the six in the ROM |
 | Frame rates | 8 modes, within 0.1% |
 | Instruction and memory timing | within 3%; long drawing commands within 10%, the shortest 35% slow |
@@ -68,8 +70,8 @@ IBM's program uses none of these.
 | Instructions on random values | 1,550 of 1,550 |
 | Loads and stores, every form and alignment | 1,124 of 1,130 |
 | Jumps, calls, loops | 53 of 53 |
-| Random series of instructions | 160 of 165 |
-| Random drawings | 128 of 130 |
+| Random series of instructions | 162 of 165 |
+| Random drawings | 129 of 130 |
 | Checksums of pictures | 79 of 80 |
 | Undocumented instruction words (not in the total) | 123 of 123 |
 
@@ -79,11 +81,10 @@ What differs:
   with an offset or a 32-bit address, for one of ten values each. There the real
   card gives both or neither of the two, which exclude each other; as each condition
   is read in a run of its own, they seem to change from one run to the next.
-- The five random series were not explained one by one. Most use conditions 5 or 6.
+- The three random series were not explained one by one.
 - One checksum does not agree with the card's own other checksums, which add up
   (it is linear); the emulated value does. One drawing reads back as if shifted.
   Both are taken to be bad readings.
-- One drawing uses mix 21 with 1-bit pixels, by a rule not found.
 - 115 more series start a multiplication or division while another is running.
   They are not in the total. 45 of them are the same.
 - Not counted: samples of moving things, such as the exact number of passes of a
@@ -104,7 +105,7 @@ What it taught, now in the source:
   and A9 are the same as A0. Words that do nothing are really ignored.
 - The pattern register is also the character register. It turns around while it is
   used, so the next command goes on with the bit after the last.
-- At 1 bit per pixel the card calculates and compares with pairs of pixels.
+- At 1 bit per pixel the card compares pairs of pixels. How it calculates is below.
 - Reading a memory bank that is not fitted returns the last halfword that crossed
   the bus.
 - Drawing commands 70-73, 7A, 7B, 7E and 7F never finish. See the next section.
@@ -119,38 +120,67 @@ taught, now in the source:
 - **Bit 2 of the status register (value 4) means "divided by zero".** If the bit is
   enabled in register 0Ah, a division by zero stops the processor, sets the bit and
   interrupts the PC (IRQ 9). The PC clears it with 08h = 4 and lets the processor go
-  on with 0Ch = 8. Seen with the instructions 25xx, 29xx and 2Dxx. IBM's later card
+  on with 0Ch = 8. The same for 21xx, 25xx, 29xx and 2Dxx. IBM's later card
   programs divide by zero on purpose, to call the PC, for example when the VGA's
   colors have changed. This is the "palette signal" that was looked for; the
   earlier model, which made it from flags 17 and 19, was wrong and is gone.
 - The PC is interrupted while a status bit and its enable bit are both set.
 - Condition 8 is "lower" and condition 9 "higher" for numbers without a sign.
-  Condition 10 is "message not taken by the PC yet", 11 and 12 are always true, 14 is
-  never true, 13 and 15 are blanking and vertical sync of the VGA picture.
+  Condition 10 is "message not taken by the PC yet", 11 is always true, 14 is
+  never true, 12 was true in this test and false in the next, 13 and 15 are blanking and vertical sync of the VGA picture.
 - Return addresses are kept in a ring of 128 entries. More calls than that
   overwrite the oldest.
 - A4 and A6 both go to the address in a register; only A6 leaves a return address.
-- A reset (1Eh) switches the card memory off for the PC. Writing 3 to register 26h
+- A reset (1Eh) switches the card memory off for the PC. Bit 1 of register 26h
   switches it on again, with its contents unchanged. While it is off, reads give the
   last halfword that crossed the bus.
 - Bit 7 of the code page selects a second half of the instruction RAM, which is
   not fitted.
-- Register 10h reads the processor's program address, in bytes.
 - A drawing command that never finishes stops the processor only when it next
   accesses a drawing register.
-- With 1-bit pixels, mixes 16 and 20 give the source, 24 and 27 give 1, and 25 and
-  26 are the same as 17 and 18.
 - Writing to a port of the processor right after certain port accesses froze the
   real PC. The emulator does not imitate that.
 
-Not explained yet: writing a value other than 0 to register 0Eh stops the processor
-in some way, probably for debugging.
+### The test of 30 December 2026
 
-**IBM's driver 2.10 on the real cart.** The third test diskette loaded it, and the
-picture stayed black. The card's program had stopped at an early point, and the
-status register read 9. Its bit 3 has never been seen in the emulator, and its meaning
-is not known. The driver works in the emulator, so this is a difference that is still
-open. A test that records what the driver does to the card's ports is ready.
+`hardware-test/twelfth-test`. What it taught, now in the source:
+
+- **1-bit pixels.** The card has no arithmetic for single bits. It takes the 4 pixels
+  in the low half of a byte as one number, the next 2 as another, and the top 2 by
+  themselves, where a sum comes out one too high. The mixes that halve move each of
+  these down by a bit. Mixes 16 and 20 give the source, 24 and 27 give 1. This
+  explains every pixel of 44 random pictures.
+- **Registers 0Eh and 10h are the processor's program address**, bits 16 to 19 and
+  0 to 15, in bytes. Writing either of them sets both, so the processor goes on
+  from there. (Earlier it was thought that 0Eh was for debugging.)
+- After a division by 0 the run bit of 0Ch reads 0. If the PC sets it again without
+  clearing the status bit, the processor stops again two instructions later. The
+  status bit is also set if it is not enabled; then nothing stops.
+- Only bit 1 of register 26h switches the card memory on. Values written to 26h cross
+  the memory's data lines, as those written to 24h do.
+- PC registers from 24h up, other than 28h and 2Ah, read as 0.
+- Four bits of the DS chip's register 15 change how the processor sees the VGA:
+  10h inverts blanking, 20h inverts vertical sync, and without 40h or 80h blanking
+  always reads 0 or 1.
+- Most ports of the processor hold 16 bits; some hold fewer or cannot be read.
+- A shift ends the special conditions that reading a product brings. Shift row 6
+  changes no register, but works out signed comparison again.
+- Reading registers that do not exist sets bit 3 of the status register. Which of them
+  do it is not known yet, so the emulator leaves it out.
+- The real VGA gives AIX's order of palette accesses the same answer as 86Box's.
+- 4 of 135 checksums differ, each for a picture whose other checksums agree. They
+  are taken to be bad readings.
+
+Bit 7 of three registers of the GPIB card (0E30h, 0E32h, 0E34h) reads 0 for a short
+time and 1 later. What it follows is not known.
+
+**IBM's driver 2.10 on the real cart.** With the third diskette the picture had stayed
+black. The driver loads files from the directory IBMIAA of drive C:, and the diskette
+had them on A: only. In the emulator, with a copy of the cart's hard disk, it
+stops at the same point: the 866 steps that were recorded are the same, except how
+often it looked at the status register while it waited once. The value 9 in that
+register, noted earlier as a riddle, came from the test itself, which had read
+registers that do not exist.
 
 ## Not emulated
 
@@ -186,7 +216,7 @@ monochrome monitor of the MDS (ID 7), OS/2 at 1600x1200.
 **AIX** (driver 1.2.1) starts up to its login prompt, with wrong colors. It
 writes 0 to 3C7h, then 0 to 3C8h, and then reads 768 bytes from 3C9h. 86Box's VGA
 answers that beginning with the last color, so every color is one place off.
-Whether a real VGA does the same is not known; it will be measured.
+A real VGA does the same (measured on 30 December), so that is not the reason.
 
 IBM's license for these drivers forbids disassembling them, so please look only
 at what they do to the card. For the record, what was looked at here beyond
@@ -194,7 +224,9 @@ that: the instruction words the emulator did not know, a count of the kinds of
 instruction used, the emulated processor's registers at the points where it
 stopped, when it changed its flags, and what it wrote to the drawing registers and
 to the card memory through which it talks to the PC: the request number, a marker
-and the colors it hands over. The programs were not disassembled.
+and the colors it hands over; which of its signals the card's program asks for,
+and at what address; and what the PC reads from ports and card memory after the
+card's first answer. The programs were not disassembled.
 
 ## What the Mopar Diagnostic System needs
 

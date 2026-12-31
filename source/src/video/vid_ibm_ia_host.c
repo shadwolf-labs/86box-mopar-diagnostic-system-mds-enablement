@@ -76,8 +76,8 @@ ia_swizzle(uint32_t addr)
 
 /* The byte of card memory at an address, or NULL if nothing answers there: in a
    missing bank, and everywhere before the PC has switched the memory on. CARD:
-   a reset through IA_REG_RESET switches it off, and writing 3 to IA_REG_MEMORY
-   on again; the contents stay. Other values were not tried. */
+   a reset through IA_REG_RESET switches it off, and writing IA_REG_MEMORY with
+   bit 1 set on again; the contents stay. */
 uint8_t *
 ia_host_local(ia_host_t *ia, uint32_t addr)
 {
@@ -343,6 +343,9 @@ ds_status(const ia_host_t *ia, uint8_t index)
     const uint32_t line    = (uint32_t) (pixels / columns);
     uint16_t       val     = index & 0x3f;
 
+    /* CARD: after a reset, until a mode is set, no signal shows here. */
+    if (ia->ds_reg[IA_DS_ALL_LINES] == 0)
+        return val;
     if ((ia->frame_count + (pos >= ia->frame_cycles)) & 1)
         val |= IA_DS_STATUS_FIELD;
     if ((pos % ia->frame_cycles) >= ia->frame_active)
@@ -477,7 +480,32 @@ wait_for_drawing(ia_host_t *ia)
         ia->dcp.clock = ia->drawing_done;
 }
 
-/* Local I/O. Locations that are not listed read back what was written. */
+/* What a location without a function reads back. CARD: most hold 16 bits, some
+   fewer, and those that only control drawing cannot be read. */
+static uint32_t
+ia_dcp_io_held(const ia_host_t *ia, uint8_t reg)
+{
+    const uint32_t val = ia->dcp_io[reg];
+
+    switch (reg) {
+        case 0x0a:
+            return 0x1e;
+        case 0x0b:
+            return val & 0x1fbf;
+        case 0x0e:
+            return val & 0x7f;
+        case 0x45:
+            return val & 0x7fff;
+        case 0x46:
+            return val & 0xffff;
+        default:
+            if ((reg >= 0x12) && (reg < 0x40))
+                return val & 0xffff;
+            return ((reg >= 0x40) && (reg < 0x60)) ? 0 : val;
+    }
+}
+
+/* Local I/O. */
 static uint32_t
 ia_dcp_io_read(void *priv, uint8_t reg)
 {
@@ -503,18 +531,18 @@ ia_dcp_io_read(void *priv, uint8_t reg)
         case 0x49:
         case 0x4a:
         case 0x4b:
-            return ia->dcp_io[IA_PIX_DST];
+            return ia->dcp_io[IA_PIX_DST] & 0x07ffffff; /* a pixel address */
         case IA_PIX_SRC:
         case 0x4d:
         case 0x4e:
         case 0x4f:
-            return ia->dcp_io[IA_PIX_SRC];
+            return ia->dcp_io[IA_PIX_SRC] & 0x07ffffff;
         case 0x6c: /* reading these also moves the source pointer */
         case 0x6d:
         case 0x6e:
             return ia_pixel_read(ia, reg);
         default:
-            return ia->dcp_io[reg];
+            return ia_dcp_io_held(ia, reg);
     }
 }
 
@@ -546,8 +574,9 @@ ia_dcp_io_write(void *priv, uint8_t reg, uint32_t val)
 
 /* External branch conditions. 10 stays true until the PC has taken the last
    interrupt (DRV: the ROM's test programs wait for that). CARD: 13 and 15 are
-   the blanking and vertical sync of the VGA. 11 and 12 were always true and 14
-   false.
+   the blanking and vertical sync of the VGA; four bits of a register of the DS
+   chip change how they read. 11 was always true and 14 false. 12 was true in one
+   test and false in another; no software is known to use it.
 
    There is none for the palette of the VGA, which is followed in another way;
    see ia_host_watch(). */
@@ -566,17 +595,18 @@ ia_dcp_condition(void *priv, int cond)
         case 12:
             return 1;
         case 13:
-            if (ia->vga.width == 0)
+            if (!(ia->ds_reg[IA_DS_CONTROL] & IA_DS_CONTROL_PICTURE))
+                return 1;
+            if (!(ia->ds_reg[IA_DS_CONTROL] & IA_DS_CONTROL_BLANK) || (ia->vga.width == 0))
                 return 0;
             now    = vga_now(ia);
             active = ((int) (now / VGA_LINE_CYCLES) < ia->vga.lines) && ((now % VGA_LINE_CYCLES) >= VGA_BLANK);
             /* DRV: the program sets this bit before it looks for blanking. */
             return (ia->ds_reg[IA_DS_CONTROL] & IA_DS_CONTROL_INVERT) ? !active : active;
         case 15:
-            if (ia->vga.width == 0)
-                return 0;
-            line = vga_now(ia) / VGA_LINE_CYCLES - ia->vga.lines;
-            return (line >= VGA_SYNC_AFTER) && (line < (VGA_SYNC_AFTER + 2));
+            line   = vga_now(ia) / VGA_LINE_CYCLES - ia->vga.lines;
+            active = (ia->vga.width != 0) && (line >= VGA_SYNC_AFTER) && (line < (VGA_SYNC_AFTER + 2));
+            return (ia->ds_reg[IA_DS_CONTROL] & IA_DS_CONTROL_VSYNC) ? !active : active;
         default:
             return 0;
     }
@@ -588,9 +618,9 @@ ia_dcp_line_step(void *priv, int diagonal)
     ia_pixel_line_step((ia_host_t *) priv, diagonal);
 }
 
-/* CARD: if the PC has enabled it, a division by 0 stops the processor and
-   interrupts the PC through bit 2 of the status register. Otherwise the program
-   just goes on. DRV: the PC clears the bit and writes the run bit again to let
+/* CARD: a division by 0 sets bit 2 of the status register. If the PC has enabled
+   that bit it also stops the processor and interrupts the PC; otherwise the
+   program just goes on. DRV: the PC clears the bit and writes the run bit again to let
    the processor continue.
 
    The program of IBM's later drivers does this on purpose. The ordinary
@@ -602,10 +632,11 @@ ia_dcp_divided_by_zero(void *priv)
 {
     ia_host_t *ia = (ia_host_t *) priv;
 
+    ia_host_raise(ia, IA_STATUS_DIVIDE);
     if (!(ia->regs[IA_REG_ENABLE / 2] & IA_STATUS_DIVIDE))
         return;
-    ia_host_raise(ia, IA_STATUS_DIVIDE);
     ia->dcp.stop = DCP_STOP_DIVIDE;
+    ia->running  = 0; /* CARD: the run bit reads 0 */
 }
 
 int
@@ -808,8 +839,11 @@ ia_host_io_read(ia_host_t *ia, uint16_t offset)
             if (ia->drawing_hung)
                 return ia->regs[offset / 2];
             return ia->running ? IA_CONTROL_RUN : 0;
-        case IA_REG_PC: /* CARD: follows the running program */
-            return ia->dcp.pc & 0xffff;
+        case IA_REG_PC_HIGH:
+            return (ia->dcp.pc >> 16) & 0x0f;
+        case IA_REG_PC: /* CARD: follows the running program. If a division has
+                           stopped it, two more words have been fetched */
+            return (ia->dcp.pc + ((ia->dcp.stop == DCP_STOP_DIVIDE) ? 4 : 0)) & 0xffff;
         case IA_REG_DATA:
             return ds_read(ia, &ia->ds_host_index);
         case IA_REG_INDEX:
@@ -818,8 +852,8 @@ ia_host_io_read(ia_host_t *ia, uint16_t offset)
             return monitor_pins(ia);
         case IA_REG_SPD_DATA:
             return spd_read(ia, ia->regs[IA_REG_SPD_INDEX / 2] & 0xff);
-        default:
-            return ia->regs[offset / 2];
+        default: /* CARD: the others from 24h up cannot be read back */
+            return (offset < IA_REG_MEMORY_BUS) ? ia->regs[offset / 2] : 0;
     }
 }
 
@@ -848,6 +882,7 @@ ia_host_io_write(ia_host_t *ia, uint16_t offset, uint16_t val)
                 ia->drawing_hung   = 0;
                 dcp_reset(&ia->dcp);
                 memset(ia->ds_reg, 0, sizeof(ia->ds_reg));
+                ia->ds_host_index           = 0;
                 ia->ds_reg[IA_DS_CONTROL]   = 0x00c0; /* CARD */
                 ia->regs[IA_REG_STATUS / 2] = 0;      /* an inference: the later drivers rely on it */
             }
@@ -857,8 +892,17 @@ ia_host_io_write(ia_host_t *ia, uint16_t offset, uint16_t val)
                ATTN and writes it back, and CARD stops answering if the run
                bit is missing. Running again resumes, it does not reset. */
             ia->running = (val & (IA_CONTROL_RUN | IA_CONTROL_HALT)) == IA_CONTROL_RUN;
-            if (ia->running && (ia->dcp.stop == DCP_STOP_DIVIDE))
+            if (ia->running && (ia->dcp.stop == DCP_STOP_DIVIDE)) {
                 ia->dcp.stop = DCP_RUNNING;
+                /* CARD: if the PC has not cleared the status bit first, it stops
+                   again after two instructions. */
+                if (ia->regs[IA_REG_STATUS / 2] & ia->regs[IA_REG_ENABLE / 2] & IA_STATUS_DIVIDE) {
+                    dcp_run(&ia->dcp, 1);
+                    dcp_run(&ia->dcp, 1);
+                    ia->dcp.stop = DCP_STOP_DIVIDE;
+                    ia->running  = 0;
+                }
+            }
             if (val & IA_CONTROL_ATTN)
                 dcp_attention(&ia->dcp);
             break;
@@ -867,7 +911,13 @@ ia_host_io_write(ia_host_t *ia, uint16_t offset, uint16_t val)
             ia->local_last[1] = val >> 8;
             break;
         case IA_REG_MEMORY:
-            ia->memory_on = !!val;
+            ia->local_last[0] = val & 0xff;
+            ia->local_last[1] = val >> 8;
+            ia->memory_on     = !!(val & 2); /* CARD: no other bit does it */
+            break;
+        case IA_REG_PC_HIGH: /* CARD: the 16 bits written go to both parts */
+        case IA_REG_PC:
+            ia->dcp.pc = ((uint32_t) (val & 0x0f) << 16) | (val & 0xfffe);
             break;
         case IA_REG_DATA:
             ds_write(ia, &ia->ds_host_index, val);
