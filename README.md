@@ -78,14 +78,19 @@ have one of these manuals, please open an issue.** It could settle what is left.
 | Software | |
 |---|---|
 | The MDS, with the DOS driver it came with (AI 1.03) | Works |
-| IBM's later DOS driver, version 2.10 | Works |
-| Windows 3.1 with IBM's display driver 2.10 | Works: starts, shows its desktop |
+| IBM's later DOS driver, version 2.10 | Works, as on the real cart |
+| Windows 3.1 with IBM's display driver 2.10 | Works: starts, shows its desktop, **as on the real cart** |
 | OS/2 1.3 with IBM's display driver 2.01 | Works: starts, shows its desktop |
 | AIX PS/2 1.3 with IBM's display driver 1.2.1 | Starts up to the login prompt, **with wrong colors** ([why](#what-is-left)) |
 | Windows 3.1, OS/2 1.3 and AIX on the VGA picture, passed through the card | Works |
 | OS/2 2.x and AutoCAD drivers | Not tried |
 
-Windows 3.1 with IBM's driver, on a color monitor:
+Windows 3.1 with IBM's driver on the real cart, started from a disk image that had been
+made in the emulator (31 December 2026):
+
+![Windows 3.1 on the real cart](screenshots/real-cart-windows-31.jpg)
+
+The same in the emulator, on a color monitor:
 
 ![Windows 3.1 with IBM's driver for the card](screenshots/windows-31.png)
 
@@ -125,11 +130,15 @@ answers compared:
 | **Dual Async Adapter/A** | |
 | - the cart test of 27 December 2026 | 798 of 839 |
 
-Of the 11 cases left in the largest display card test, six are ones where the real
-card itself seems to give a different answer from one try to the next, and two look
-like bad readings. Another 115 random series are not in the total, because they
-start a multiplication or division while another is running. The real card then
-leaves scrambled values, and the emulated one matches 45 of them.
+The 11 cases left in the largest display card test were repeated on 31 December, most of
+them many times. Two, a drawing and a checksum, were bad readings: every repetition
+agrees with the emulator. In six a condition is sometimes read too late after a load.
+Three of these came back, always equally often, so this follows the card's timing and
+is no defect; the other three did not come back. Of the three random series one is
+explained.
+
+Another 115 random series are not in the total, because they start a multiplication or
+division while another is running. The emulated card matches 83 of them.
 
 Of the serial card's 41 differences, 16 are small differences in timing and 3 only
 name the slot the card is in. The rest come from 86Box's own serial port, which the
@@ -142,21 +151,21 @@ spots. They do not mean that 99.6% of everything the card can do is right.
 
 The differences are explained in [hardware-notes.md](docs/hardware-notes.md) and
 [how-it-works.md](docs/how-it-works.md). The test programs, with source, are in
-[`hardware-test/`](hardware-test), with the results of the GPIB card and of eight
+[`hardware-test/`](hardware-test), with the results of the GPIB card and of nine
 of the display card tests.
 
 ### What is left
 
-1. **IBM's driver 2.10 leaves the monitor of the real cart black.** The driver runs to
-   its end there, and all 912 recorded steps are the same as in the emulator, which
-   shows a picture. The monitor may not be able to show the picture that the driver
-   chooses. A test with Windows 3.1 on the real cart is prepared.
-2. **Overlapping multiplications and divisions.** No software is known to do this.
-3. **Small things that no software is known to use:** one signal of the processor
-   (condition 12), a wrong value that one instruction sees right after another that
-   exchanges a register with itself, and a few ports whose use freezes the real
-   computer.
-4. **AIX's colors need a change in 86Box's VGA**, not in the card. See below.
+1. **A multiplication and a division that overlap**, or a signed and an unsigned one. The
+   card then finishes the first with the method of the second. No software is known to
+   do this. Two of the same kind are right, and so is any that starts after the other is
+   finished.
+2. **Small things that no software is known to use:** one signal of the processor
+   (condition 12), a wrong value that an instruction sees right after another that
+   exchanges a register with itself, a condition that is read late once in a while
+   after a load, the watch on the PC's memory, and a few ports whose use freezes the
+   real computer.
+3. **AIX's colors need a change in 86Box's VGA**, not in the card. See below.
 
 **AIX's colors.** AIX reads its colors back from the VGA and loads them into the card one
 place off. The real VGA of a Model 80 does this to it as well. But 86Box's VGA then
@@ -195,7 +204,7 @@ You need to build 86Box yourself; there is no ready-made program here.
 ```
 git clone https://github.com/86Box/86Box
 cd 86Box
-git checkout 9d3a9378f7d90a6a8c34f278f15f872de68d86d1
+git checkout 4bbe8866b93c824476b58e91ab1c013d1bb15973
 git apply 1-ibm-image-adapter.patch
 git apply 2-ibm-dual-async-adapter.patch
 git apply 3-ni-mc-gpib.patch

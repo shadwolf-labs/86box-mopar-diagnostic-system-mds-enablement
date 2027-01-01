@@ -207,10 +207,11 @@ io_read(dcp_t *dcp, uint8_t reg)
     switch (reg) {
         case DCP_IO_FLAGS:
             return dcp->flags;
-        case DCP_IO_RH:
-            return dcp->rh;
+        case DCP_IO_RH: /* CARD: waits until the result is there */
         case DCP_IO_RL:
-            return dcp->rl;
+            if ((dcp->clock - dcp->unit_start) < dcp->unit_cycles)
+                dcp->clock = dcp->unit_start + dcp->unit_cycles;
+            return (reg == DCP_IO_RH) ? dcp->rh : dcp->rl;
         case DCP_IO_LOOP:
             return dcp->loop;
         case DCP_IO_SCAN:
@@ -477,8 +478,13 @@ divide_signed(dcp_t *dcp, uint32_t hi, uint32_t lo, uint32_t d)
     dcp->rh = negative ? (0 - rem) : rem;
 }
 
-/* 21-3D: multiply and divide by a register. CARD: starting one while another is
-   still running leaves values of neither; that is not modelled. */
+/* 21-3D: multiply and divide by a register. CARD: one that is started while
+   another is still running does not get its operands. The first one ends when it
+   would have, with its own result; only the conditions come from the second.
+
+   Not modelled, because no program is known to do it: the steps that are left
+   are done in the second one's way. That changes the result if a multiplication
+   and a division meet, or a signed and an unsigned one with certain values. */
 static void
 op_multiply(dcp_t *dcp, int row, int r, int s)
 {
@@ -488,8 +494,14 @@ op_multiply(dcp_t *dcp, int row, int r, int s)
     const uint32_t a   = dcp->r[r];
     uint64_t       p;
 
-    dcp->unit_lt       = (a ^ val) >> 31;
+    dcp->unit_lt = (a ^ val) >> 31;
+    if ((dcp->clock - dcp->unit_start) < dcp->unit_cycles) {
+        set_fixed(dcp);
+        return;
+    }
     dcp->unit_overflow = 0;
+    dcp->unit_start    = dcp->clock;
+    dcp->unit_cycles   = (row < 2) ? 18 : ((row < 4) ? 17 : 16); /* CARD */
 
     switch (row) {
         case 0:           /* 32 by 32 bits, signed */

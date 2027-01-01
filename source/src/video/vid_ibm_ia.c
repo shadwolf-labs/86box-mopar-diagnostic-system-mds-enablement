@@ -245,6 +245,7 @@ ibm_ia_vga_mode(void *priv, ia_vga_t *mode)
     mode->all_lines = (mode->lines > 449) ? 525 : 449;
     if (mode->all_lines <= (mode->lines + 8))
         mode->all_lines = mode->lines + 45;
+    mode->vsync_low = !!(svga->miscout & 0x80);
 }
 
 /* One line of it, as color numbers. 86Box has already turned these into

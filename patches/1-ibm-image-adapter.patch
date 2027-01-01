@@ -1,4 +1,4 @@
-From b1b408366efac5dda341fcaed6f1ca7e122cf3c8 Mon Sep 17 00:00:00 2001
+From 53ce83a6240b4eb6292ee9f3bf9a63933e949847 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 27 Dec 2026 16:19:07 +0000
 Subject: [PATCH 1/3] video: IBM PS/2 Image Adapter/A
@@ -10,9 +10,9 @@ the card, which receives the picture of the VGA.
  src/86box.c                          |    1 +
  src/config.c                         |    6 +
  src/include/86box/86box.h            |    1 +
- src/include/86box/vid_ibm_dcp.h      |  112 +++
+ src/include/86box/vid_ibm_dcp.h      |  114 +++
  src/include/86box/vid_ibm_ia.h       |   23 +
- src/include/86box/vid_ibm_ia_host.h  |  241 ++++++
+ src/include/86box/vid_ibm_ia_host.h  |  242 ++++++
  src/include/86box/vid_ibm_ia_pixel.h |   63 ++
  src/include/86box/video.h            |    3 +
  src/qt/qt_settingsdisplay.cpp        |   24 +
@@ -20,15 +20,15 @@ the card, which receives the picture of the VGA.
  src/qt/qt_settingsdisplay.ui         |   16 +
  src/qt/qt_vmmanager_system.cpp       |    2 +
  src/video/CMakeLists.txt             |    6 +
- src/video/vid_ibm_dcp.c              |  991 ++++++++++++++++++++++
- src/video/vid_ibm_ia.c               |  671 +++++++++++++++
- src/video/vid_ibm_ia_host.c          | 1148 ++++++++++++++++++++++++++
+ src/video/vid_ibm_dcp.c              | 1003 ++++++++++++++++++++++
+ src/video/vid_ibm_ia.c               |  672 +++++++++++++++
+ src/video/vid_ibm_ia_host.c          | 1150 ++++++++++++++++++++++++++
  src/video/vid_ibm_ia_pixel.c         |  556 +++++++++++++
  src/video/vid_table.c                |    3 +
  tests/video/CMakeLists.txt           |   21 +
  tests/video/vid_ibm_dcp_test.c       |  244 ++++++
  tests/video/vid_ibm_ia_test.c        |  555 +++++++++++++
- 21 files changed, 4691 insertions(+)
+ 21 files changed, 4709 insertions(+)
  create mode 100644 src/include/86box/vid_ibm_dcp.h
  create mode 100644 src/include/86box/vid_ibm_ia.h
  create mode 100644 src/include/86box/vid_ibm_ia_host.h
@@ -90,10 +90,10 @@ index 0bff5f8c7..64def3c65 100644
  extern uint32_t isa_mem_size;               /* (C) memory size (ISA Memory Cards) */
 diff --git a/src/include/86box/vid_ibm_dcp.h b/src/include/86box/vid_ibm_dcp.h
 new file mode 100644
-index 000000000..3a6badacd
+index 000000000..f00ee6c5f
 --- /dev/null
 +++ b/src/include/86box/vid_ibm_dcp.h
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,114 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -176,6 +176,8 @@ index 000000000..3a6badacd
 +    uint32_t   loop;
 +    int        unit_lt;       /* the signs of its operands differ */
 +    int        unit_overflow; /* the quotient does not fit */
++    uint32_t   unit_start;    /* when the last multiplication or division began */
++    uint32_t   unit_cycles;   /* and how long it takes */
 +    uint32_t   delay_pc;      /* where a loop with delay (A0) goes on */
 +    int        delay;         /* after so many instructions */
 +    uint32_t   pc;            /* byte address */
@@ -237,10 +239,10 @@ index 000000000..4d75fdd9a
 +#endif /*VIDEO_IBM_IA_H*/
 diff --git a/src/include/86box/vid_ibm_ia_host.h b/src/include/86box/vid_ibm_ia_host.h
 new file mode 100644
-index 000000000..d1030cf8f
+index 000000000..ab36dab58
 --- /dev/null
 +++ b/src/include/86box/vid_ibm_ia_host.h
-@@ -0,0 +1,241 @@
+@@ -0,0 +1,242 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -372,6 +374,7 @@ index 000000000..d1030cf8f
 +    int width;     /* pixels of a line, with border; 0 if there is no picture */
 +    int lines;     /* with border */
 +    int all_lines; /* with vertical blanking */
++    int vsync_low; /* vertical sync is low during the pulse */
 +} ia_vga_t;
 +
 +typedef struct ia_host_t {
@@ -753,10 +756,10 @@ index f77414336..0309c6cd3 100644
      vid_xga.c
 diff --git a/src/video/vid_ibm_dcp.c b/src/video/vid_ibm_dcp.c
 new file mode 100644
-index 000000000..47906ae88
+index 000000000..8319c857c
 --- /dev/null
 +++ b/src/video/vid_ibm_dcp.c
-@@ -0,0 +1,991 @@
+@@ -0,0 +1,1003 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -966,10 +969,11 @@ index 000000000..47906ae88
 +    switch (reg) {
 +        case DCP_IO_FLAGS:
 +            return dcp->flags;
-+        case DCP_IO_RH:
-+            return dcp->rh;
++        case DCP_IO_RH: /* CARD: waits until the result is there */
 +        case DCP_IO_RL:
-+            return dcp->rl;
++            if ((dcp->clock - dcp->unit_start) < dcp->unit_cycles)
++                dcp->clock = dcp->unit_start + dcp->unit_cycles;
++            return (reg == DCP_IO_RH) ? dcp->rh : dcp->rl;
 +        case DCP_IO_LOOP:
 +            return dcp->loop;
 +        case DCP_IO_SCAN:
@@ -1236,8 +1240,13 @@ index 000000000..47906ae88
 +    dcp->rh = negative ? (0 - rem) : rem;
 +}
 +
-+/* 21-3D: multiply and divide by a register. CARD: starting one while another is
-+   still running leaves values of neither; that is not modelled. */
++/* 21-3D: multiply and divide by a register. CARD: one that is started while
++   another is still running does not get its operands. The first one ends when it
++   would have, with its own result; only the conditions come from the second.
++
++   Not modelled, because no program is known to do it: the steps that are left
++   are done in the second one's way. That changes the result if a multiplication
++   and a division meet, or a signed and an unsigned one with certain values. */
 +static void
 +op_multiply(dcp_t *dcp, int row, int r, int s)
 +{
@@ -1247,8 +1256,14 @@ index 000000000..47906ae88
 +    const uint32_t a   = dcp->r[r];
 +    uint64_t       p;
 +
-+    dcp->unit_lt       = (a ^ val) >> 31;
++    dcp->unit_lt = (a ^ val) >> 31;
++    if ((dcp->clock - dcp->unit_start) < dcp->unit_cycles) {
++        set_fixed(dcp);
++        return;
++    }
 +    dcp->unit_overflow = 0;
++    dcp->unit_start    = dcp->clock;
++    dcp->unit_cycles   = (row < 2) ? 18 : ((row < 4) ? 17 : 16); /* CARD */
 +
 +    switch (row) {
 +        case 0:           /* 32 by 32 bits, signed */
@@ -1750,10 +1765,10 @@ index 000000000..47906ae88
 +}
 diff --git a/src/video/vid_ibm_ia.c b/src/video/vid_ibm_ia.c
 new file mode 100644
-index 000000000..d44486aa8
+index 000000000..feb2fdfb0
 --- /dev/null
 +++ b/src/video/vid_ibm_ia.c
-@@ -0,0 +1,671 @@
+@@ -0,0 +1,672 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -2001,6 +2016,7 @@ index 000000000..d44486aa8
 +    mode->all_lines = (mode->lines > 449) ? 525 : 449;
 +    if (mode->all_lines <= (mode->lines + 8))
 +        mode->all_lines = mode->lines + 45;
++    mode->vsync_low = !!(svga->miscout & 0x80);
 +}
 +
 +/* One line of it, as color numbers. 86Box has already turned these into
@@ -2427,10 +2443,10 @@ index 000000000..d44486aa8
 +}
 diff --git a/src/video/vid_ibm_ia_host.c b/src/video/vid_ibm_ia_host.c
 new file mode 100644
-index 000000000..fa7573b1d
+index 000000000..4f6541771
 --- /dev/null
 +++ b/src/video/vid_ibm_ia_host.c
-@@ -0,0 +1,1148 @@
+@@ -0,0 +1,1150 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -3011,9 +3027,9 @@ index 000000000..fa7573b1d
 +
 +/* External branch conditions. 10 stays true until the PC has taken the last
 +   interrupt (DRV: the ROM's test programs wait for that). CARD: 13 and 15 are
-+   the blanking and vertical sync of the VGA; four bits of a register of the DS
-+   chip change how they read. 11 was always true and 14 false. 12 was true in one
-+   test and false in another; no software is known to use it.
++   the blanking and vertical sync of the VGA, 15 with the polarity of its mode; four bits of a register of the DS
++   chip change how they read. 11 was always true and 14 false. 12 kept one value
++   for a whole test, true in two and false in two; no software is known to use it.
 +
 +   There is none for the palette of the VGA, which is followed in another way;
 +   see ia_host_watch(). */
@@ -3043,6 +3059,8 @@ index 000000000..fa7573b1d
 +        case 15:
 +            line   = vga_now(ia) / VGA_LINE_CYCLES - ia->vga.lines;
 +            active = (ia->vga.width != 0) && (line >= VGA_SYNC_AFTER) && (line < (VGA_SYNC_AFTER + 2));
++            if (ia->vga.vsync_low)
++                active = !active;
 +            return (ia->ds_reg[IA_DS_CONTROL] & IA_DS_CONTROL_VSYNC) ? !active : active;
 +        default:
 +            return 0;

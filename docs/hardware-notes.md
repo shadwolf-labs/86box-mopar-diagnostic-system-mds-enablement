@@ -86,7 +86,7 @@ What differs:
   (it is linear); the emulated value does. One drawing reads back as if shifted.
   Both are taken to be bad readings.
 - 115 more series start a multiplication or division while another is running.
-  They are not in the total. 45 of them are the same.
+  They are not in the total. 83 of them are the same.
 - Not counted: samples of moving things, such as the exact number of passes of a
   loop that waits for the display, and what registers 0Eh and 10h read during
   the palette test.
@@ -127,7 +127,8 @@ taught, now in the source:
 - The PC is interrupted while a status bit and its enable bit are both set.
 - Condition 8 is "lower" and condition 9 "higher" for numbers without a sign.
   Condition 10 is "message not taken by the PC yet", 11 is always true, 14 is
-  never true, 12 was true in this test and false in later ones, 13 and 15 are blanking and vertical sync of the VGA picture.
+  never true, 12 kept one value for
+  a whole test (true in this one), 13 and 15 are blanking and vertical sync of the VGA picture.
 - Return addresses are kept in a ring of 128 entries. More calls than that
   overwrite the oldest.
 - A4 and A6 both go to the address in a register; only A6 leaves a return address.
@@ -197,18 +198,66 @@ registers that do not exist.
   some of them, because the waiting of its instruction fetches cannot be copied
   exactly from within the card. The speeds of the card's own processor agree within
   2%.
-- Condition 12 was false in all 116 samples. What it means is still not known.
-- Exchanging a register with itself (58rr) gives the very next instruction a wrong value.
-  Not emulated.
-- A memory watch on addresses from 800A0000h behaves differently. Not emulated.
 - Bit 7 of three registers of the GPIB card (0E30h, 0E32h, 0E34h) reads 0 for the
   first six or seven reads after a pause, then 1. This looks like a line that nothing
   drives, and is not emulated.
 
 **IBM's driver 2.10** found its files this time and ran to its end. All 912 recorded
-steps are the same in the emulator. The monitor stayed black, where the emulator
-shows the driver's message. The reason is not known; the picture it chooses may be
-one that the monitor cannot show.
+steps are the same in the emulator. The monitor stayed black, but only because of the
+way the diskette started the driver. Loaded in the ordinary way, from the CONFIG.SYS of
+a disk made in the emulator, it shows its picture on the real cart, and so does
+Windows 3.1 (photos: `screenshots/real-cart-*.jpg`).
+
+### The last test of 31 December 2026
+
+`hardware-test/fifteenth-test`. It ran to its end.
+
+**Overlapping multiplications and divisions.** The unit works in steps: 16 cycles for a
+multiplication, 17 for a division of 64 bits, 18 for one of 32 bits.
+
+- Reading the result waits for the end. The operands are read once, at the start.
+- One that is started while another runs does not get its operands and takes no time.
+  The first ends when it would have. If both are of the same kind, its result is right.
+  This is in the source.
+- If they are of different kinds, the steps that are left are done as the second kind
+  would. Not in the source. For a multiplication of signed numbers that is changed to
+  unsigned at step i (0 to 15), a the first factor and m the second, both positive, the
+  result is off by 4^i * (2^32 - k*a), where k is 2 if bits 2i and 2i-1 of m are 1 and
+  0, and 1 if bit 2i-1 is 1; if both are 0 it is right.
+- In the last cycles the same test can give different answers, probably because the
+  processor is held up by memory refresh.
+
+| Second one starts | Same as the real card |
+|---|---|
+| after the end of the first | 1,152 of 1,152 |
+| before, same kind | 2,080 of 2,080 |
+| before, signed and unsigned | 1,679 of 2,080 |
+| before, multiplication and division | 1,950 of 3,328 |
+| in the last cycles | 2,079 of 2,880 |
+
+**The cases that had differed on 28 December.**
+
+- The drawing (20 of 20) and the checksum (8 of 8) now agree: they were bad readings.
+- Conditions 5 and 6 after a load: three of the six came back, each equally often in
+  every run of 8,000, for example 182 times. An instruction in between can make it
+  disappear or happen more often. So a fixed rhythm is behind it, probably memory
+  refresh, and not chance. Three did not come back. Not emulated.
+- The three random series differ in the same way as before. One contains an exchange of
+  a register with itself. The other two are not explained.
+
+**After an exchange of a register with itself** (58rr) the next instruction sees a wrong
+value if it uses r: as the operand in bits 4 to 7 it is the instruction's own word,
+twice; as the one in bits 0 to 3, also as an address, it is 0. The register itself is
+unchanged. Not emulated.
+
+**Signals.** Condition 15 follows the vertical sync of the VGA with the polarity of its
+mode: in modes of 350 and 480 lines it is true except during the pulse. This is in the
+source. Condition 12 was true throughout; it has been true in two tests and false in
+two, never changing within one.
+
+**The watch on the PC's memory** compares only bits 0 to 15 of the address and sees every
+access of the PC, not only those to the card. Not emulated; no software is known to use
+it for memory.
 
 ### The palette of the real VGA
 

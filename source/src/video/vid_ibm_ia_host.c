@@ -578,9 +578,9 @@ ia_dcp_io_write(void *priv, uint8_t reg, uint32_t val)
 
 /* External branch conditions. 10 stays true until the PC has taken the last
    interrupt (DRV: the ROM's test programs wait for that). CARD: 13 and 15 are
-   the blanking and vertical sync of the VGA; four bits of a register of the DS
-   chip change how they read. 11 was always true and 14 false. 12 was true in one
-   test and false in another; no software is known to use it.
+   the blanking and vertical sync of the VGA, 15 with the polarity of its mode; four bits of a register of the DS
+   chip change how they read. 11 was always true and 14 false. 12 kept one value
+   for a whole test, true in two and false in two; no software is known to use it.
 
    There is none for the palette of the VGA, which is followed in another way;
    see ia_host_watch(). */
@@ -610,6 +610,8 @@ ia_dcp_condition(void *priv, int cond)
         case 15:
             line   = vga_now(ia) / VGA_LINE_CYCLES - ia->vga.lines;
             active = (ia->vga.width != 0) && (line >= VGA_SYNC_AFTER) && (line < (VGA_SYNC_AFTER + 2));
+            if (ia->vga.vsync_low)
+                active = !active;
             return (ia->ds_reg[IA_DS_CONTROL] & IA_DS_CONTROL_VSYNC) ? !active : active;
         default:
             return 0;

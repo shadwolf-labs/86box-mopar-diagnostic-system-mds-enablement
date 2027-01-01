@@ -129,6 +129,7 @@ typedef struct ia_vga_t {
     int width;     /* pixels of a line, with border; 0 if there is no picture */
     int lines;     /* with border */
     int all_lines; /* with vertical blanking */
+    int vsync_low; /* vertical sync is low during the pulse */
 } ia_vga_t;
 
 typedef struct ia_host_t {

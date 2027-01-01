@@ -80,6 +80,8 @@ typedef struct dcp_t {
     uint32_t   loop;
     int        unit_lt;       /* the signs of its operands differ */
     int        unit_overflow; /* the quotient does not fit */
+    uint32_t   unit_start;    /* when the last multiplication or division began */
+    uint32_t   unit_cycles;   /* and how long it takes */
     uint32_t   delay_pc;      /* where a loop with delay (A0) goes on */
     int        delay;         /* after so many instructions */
     uint32_t   pc;            /* byte address */
