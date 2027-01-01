@@ -36,7 +36,8 @@ ardent-tool.com/video/Image.html (photos and part list).
 | Mixes, color compare, other pixel sizes | 244 of 244 |
 | Single processor instructions | 1,926 of 1,952 |
 | Multiply and divide | 216 of 216 |
-| **Test of 28 December 2026** (below) | 3,526 of 3,535 |
+| **Test of 28 December 2026** (below) | 3,519 of 3,535 |
+| Loads and stores at every place of the refresh rhythm (1 January 2027) | 176,864 of 178,176 |
 | Conditions 8 to 12 and 14 after many instructions (29 December 2026) | 2,016 of 2,016 |
 | Drawing with 1-bit pixels, 16 mixes (29 December 2026) | 320 of 320 |
 | The same on random pictures, 11 mixes (30 December 2026) | 176 of 176 |
@@ -77,10 +78,8 @@ IBM's program uses none of these.
 
 What differs:
 
-- The 6 loads and stores differ only in one of the conditions 5 and 6 after a load
-  with an offset or a 32-bit address, for one of ten values each. There the real
-  card gives both or neither of the two, which exclude each other; as each condition
-  is read in a run of its own, they seem to change from one run to the next.
+- 13 loads and stores differ in only one of the conditions 4 to 6. In 6 of them it is the
+  real card that gives the odd one, in 7 the emulated one; see "Conditions after a load".
 - One random series; not explained.
 - One checksum does not agree with the card's own other checksums, which add up
   (it is linear); the emulated value does. One drawing reads back as if shifted.
@@ -229,7 +228,7 @@ both, one bit per step and two steps per cycle; `vid_ibm_dcp.c` does the same st
 This gives the same result in 5,472 of the 5,515 cases in which the card gave the same
 answer twice. In the other 245 the card's two answers differ, and in 242 of them one is
 the emulated one: the card pauses for memory refresh, and where that falls is chance
-(next section). With that in the emulator, 94.5% of its answers are those of one run of
+(next section). With that in the emulator, 95.2% of its answers are those of one run of
 the card. Two runs of the card agree in 95.7%.
 
 | Second one starts | Same as the real card |
@@ -246,7 +245,7 @@ the card. Two runs of the card agree in 95.7%.
 - Conditions 5 and 6 after a load: three of the six came back, each equally often in
   every run of 8,000, for example 182 times. An instruction in between can make it
   disappear or happen more often. In the next test they came back every 13th, 31st, 33rd
-  or 53rd time. So memory refresh is behind it. Not emulated.
+  or 53rd time. So memory refresh is behind it; see "Conditions after a load".
 - The random series differ in the same way as before. One is right since overlapping
   operations are, and one since the exchange below is. One is not explained.
 
@@ -278,7 +277,8 @@ programs of the earlier tests.
   of the word before, or after a jump during the last cycle of the jump, so a
   slow instruction can hide the pause.
 - It also holds up the last cycle of a load or a store, and drawing, except for the
-  first 4 cycles of a command (5 if it fetches source pixels).
+  first 4 cycles of a command (5 if it fetches source pixels). The processor goes on
+  meanwhile, and the next load or store waits.
 - A store, or reading a product or quotient, costs one more cycle if the pause begins in
   one certain cycle.
 - **The processor runs at 8.375 MHz**, not at 8.33 as the 120 ns in the article suggest.
@@ -287,25 +287,60 @@ programs of the earlier tests.
 With these rules the emulator gives all 49,152 probes of 96 patterns, and the 99
 programs take as long as on the card within 0.8%.
 
-Still open: rows of several loads or reads of a port are sometimes a cycle or two off.
-In the emulator the rhythm starts again whenever the processor is reset; on the card it
+A few programs with several memory accesses still slip by a cycle now and then. In the emulator the rhythm starts again whenever the processor is reset; on the card it
 goes on.
+
+### Conditions after a load
+
+`hardware-test/seventeenth-test` of 1 January 2027.
+
+Conditions 4 to 6 (carry, less, greater) after a load or store come from the addition of
+the address. Normally "less" is the opposite of the sign of the sum and carry is 0.
+
+- **If a refresh begins in the cycle before the access starts, the plain sign and carry of
+  the sum stay instead.** The next conditional jump sees them, also with 3 instructions in
+  between. At this place of the rhythm it happened 457 times and about a dozen times not;
+  at the places next to it practically never.
+- It is the same for bytes, halfwords and longwords, offsets, 32-bit offsets and absolute
+  addresses. Without an addition nothing is seen.
+- In 159,744 passes of this test (all but the exception below and the address above 2 GB)
+  the real card gave 986 odd answers and the emulated one 1,043.
+- One exception is not explained: a 32-bit load from 4 bytes before the register never
+  showed it in 24 programs. The emulator does not have this exception.
+- A call and a return take one cycle more each than was thought, as every taken branch
+  does. A load that steps the address back first also takes one more.
+
+| | Before | Now |
+|---|---|---|
+| This test, loads and stores, programs of 512 passes without any difference | 15 of 348 | 298 of 348 |
+| - single passes | 167,024 of 178,176 | 176,864 of 178,176 |
+| This test, older loops | 15 of 36 | 32 of 36 |
+| This test, how long instructions take | 54 of 82 | 73 of 82 |
+| The eighth card test, loads | 94 of 108 | 104 of 108 |
+| The seventh card test, loads repeated 8,000 times | 13 of 18 | 16 of 18 |
+
+The last two were not used to find the rules. Each program was compared from every place
+of the rhythm it could have started at, as the real one is not known. Of the 50 programs
+of the first row that still differ, 24 are the exception above, 12 use an address above
+2 GB, and the others slip by a cycle now and then.
 
 ### The palette of the real VGA
 
-Measured on the VGA of the Model 80 on 31 December 2026. 86Box's differs, which
+Measured on the VGA of the Model 80 on 31 December 2026. 86Box's differed, which
 only matters to software that does unusual things, as AIX does.
 
 - Writing 3C7h fetches the color at that address for reading, and moves the address on
   by one. Writing 3C8h only sets the address; the fetched color stays. So 3C7h and then
-  3C8h gives the fetched color first. 86Box gives the color before the address in
-  3C8h, that is number 255 for address 0.
+  3C8h gives the fetched color first. 86Box gave the color before the address in
+  3C8h, that is number 255 for address 0. Fixed on 1 January 2027.
 - Reading the last part of a color fetches the next one. It also gives up a color that
   is half written.
 - Reading and writing count their three parts separately.
 
 A VGA with these rules gives the same answers as the real one in all 14 sequences
-of the thirteenth test and in all 1,566 reads of AIX's conversation.
+of the thirteenth test and in all 1,566 reads of AIX's conversation. 86Box as of 1 January
+2027 gives 10 of the 14, and 4 before; the others stop in the middle of a color or read
+after setting the write address only. No software is known to need them.
 
 ## Not emulated
 
@@ -338,10 +373,10 @@ With these and the results of 29 December, the DOS driver, the Windows 3.1 drive
 color monitor (ID 14) they show 640x480. Both systems were also run with the large
 monochrome monitor of the MDS (ID 7), OS/2 at 1600x1200.
 
-**AIX** (driver 1.2.1) starts up to its login prompt, with wrong colors. It
+**AIX** (driver 1.2.1) starts up to its login prompt. It
 writes 0 to 3C7h, then 0 to 3C8h, and then reads 768 bytes from 3C9h. 86Box's VGA
-answers that beginning with the last color, so every color is one place off.
-A real VGA is one place off as well, but begins with the right color; see
+answered that beginning with the last color, which made the background green. With
+86Box as of 1 January 2027 it is black. A real VGA is one place off as well, but begins with the right color; see
 [the palette of the real VGA](#the-palette-of-the-real-vga). AIX first asks port 3C7h whether the VGA is
 being read or written. The opposite answer makes no difference to the colors.
 

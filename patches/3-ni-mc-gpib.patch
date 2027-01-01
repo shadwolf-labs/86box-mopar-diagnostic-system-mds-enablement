@@ -1,4 +1,4 @@
-From 6a918a5c1120b9af7e85585aae23cd88bb0103ba Mon Sep 17 00:00:00 2001
+From 0575acca6199220b27ac21a3872524c6dddac266 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 27 Dec 2026 18:09:05 +0000
 Subject: [PATCH 3/3] gpib: National Instruments MC-GPIB
@@ -23,7 +23,7 @@ interrupts. Compared with a real card.
  create mode 100644 tests/device/gpib_mca_test.c
 
 diff --git a/src/86box.c b/src/86box.c
-index ea485fb2c..c23b2c26d 100644
+index ea485fb2c0..c23b2c26d8 100644
 --- a/src/86box.c
 +++ b/src/86box.c
 @@ -70,6 +70,7 @@
@@ -53,7 +53,7 @@ index ea485fb2c..c23b2c26d 100644
          IS_ARCH(machine, MACHINE_BUS_AGP) ||
          machine_has_flags(machine, MACHINE_PCI_INTERNAL) ||
 diff --git a/src/config.c b/src/config.c
-index 05d157bcc..86202969a 100644
+index 05d157bcc8..86202969ae 100644
 --- a/src/config.c
 +++ b/src/config.c
 @@ -3525,6 +3525,7 @@ load_other_peripherals(void)
@@ -87,7 +87,7 @@ index 05d157bcc..86202969a 100644
          ini_section_delete_var(cat, "novell_keycard_enabled");
      else
 diff --git a/src/device/CMakeLists.txt b/src/device/CMakeLists.txt
-index b32306f03..612120408 100644
+index da83f92e4a..f115fb9af5 100644
 --- a/src/device/CMakeLists.txt
 +++ b/src/device/CMakeLists.txt
 @@ -92,6 +92,7 @@ add_library(dev OBJECT
@@ -100,7 +100,7 @@ index b32306f03..612120408 100644
      pc98_board.c
 diff --git a/src/device/gpib_mca.c b/src/device/gpib_mca.c
 new file mode 100644
-index 000000000..bf8652782
+index 0000000000..bf86527829
 --- /dev/null
 +++ b/src/device/gpib_mca.c
 @@ -0,0 +1,1322 @@
@@ -1427,7 +1427,7 @@ index 000000000..bf8652782
 +    .config        = NULL
 +};
 diff --git a/src/include/86box/86box.h b/src/include/86box/86box.h
-index 64def3c65..f612502ab 100644
+index 64def3c65a..f612502abd 100644
 --- a/src/include/86box/86box.h
 +++ b/src/include/86box/86box.h
 @@ -204,6 +204,7 @@ extern double   video_gl_input_scale;       /* (C) OpenGL 3.x input scale */
@@ -1440,7 +1440,7 @@ index 64def3c65..f612502ab 100644
  extern int      unittester_enabled;         /* (C) enable unit tester device */
 diff --git a/src/include/86box/gpib_mca.h b/src/include/86box/gpib_mca.h
 new file mode 100644
-index 000000000..8e33437e0
+index 0000000000..8e33437e08
 --- /dev/null
 +++ b/src/include/86box/gpib_mca.h
 @@ -0,0 +1,28 @@
@@ -1473,7 +1473,7 @@ index 000000000..8e33437e0
 +
 +#endif /* EMU_GPIB_MCA_H */
 diff --git a/src/qt/qt_settingsotherperipherals.cpp b/src/qt/qt_settingsotherperipherals.cpp
-index 1ee904d7e..efa4f605f 100644
+index 1ee904d7e8..efa4f605fe 100644
 --- a/src/qt/qt_settingsotherperipherals.cpp
 +++ b/src/qt/qt_settingsotherperipherals.cpp
 @@ -226,6 +226,7 @@ SettingsOtherPeripherals::SettingsOtherPeripherals(QWidget *parent)
@@ -1509,7 +1509,7 @@ index 1ee904d7e..efa4f605f 100644
      /* Memory expansion boards (shared slots; write the active family and
         clear the inactive one, matching the single-UI layout). */
 diff --git a/src/qt/qt_settingsotherperipherals.ui b/src/qt/qt_settingsotherperipherals.ui
-index 20c11563d..3826019c4 100644
+index 20c11563d3..3826019c42 100644
 --- a/src/qt/qt_settingsotherperipherals.ui
 +++ b/src/qt/qt_settingsotherperipherals.ui
 @@ -198,6 +198,14 @@
@@ -1536,7 +1536,7 @@ index 20c11563d..3826019c4 100644
    <tabstop>pushButtonConfigureMemExpCard1</tabstop>
    <tabstop>comboBoxMemExpCard2</tabstop>
 diff --git a/tests/device/CMakeLists.txt b/tests/device/CMakeLists.txt
-index 6b8369e45..26f8d9e10 100644
+index 6b8369e453..26f8d9e10d 100644
 --- a/tests/device/CMakeLists.txt
 +++ b/tests/device/CMakeLists.txt
 @@ -204,6 +204,17 @@ if(BUILD_TESTING)
@@ -1559,7 +1559,7 @@ index 6b8369e45..26f8d9e10 100644
          ibm_pc700_power_test.cpp
 diff --git a/tests/device/gpib_mca_test.c b/tests/device/gpib_mca_test.c
 new file mode 100644
-index 000000000..f46c04bbb
+index 0000000000..f46c04bbb4
 --- /dev/null
 +++ b/tests/device/gpib_mca_test.c
 @@ -0,0 +1,441 @@

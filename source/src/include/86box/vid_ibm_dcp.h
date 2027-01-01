@@ -108,16 +108,16 @@ typedef struct dcp_t {
     uint8_t    gt;
     uint8_t    carry;
     uint8_t    overflow;
-    uint32_t   result;     /* last result, for DCP_IO_SCAN */
-    int        host_busy;  /* see dcp_host_busy() */
-    int        ready;      /* instructions since flag 17 was cleared */
-    uint32_t   upper;      /* upper half of the last longword loaded */
-    uint32_t   shifted;    /* the operand of the last shift */
-    int        exchanged;  /* register just exchanged with itself, or -1 */
-    uint32_t   clock;      /* cycles executed, free-running */
-    uint32_t   last_word;  /* when the last instruction word was begun */
-    uint32_t   next_pc;    /* and the address after it */
-    uint32_t   store_done; /* when the last store to memory is finished */
+    uint32_t   result;      /* last result, for DCP_IO_SCAN */
+    int        host_busy;   /* see dcp_host_busy() */
+    int        ready;       /* instructions since flag 17 was cleared */
+    uint32_t   upper;       /* upper half of the last longword loaded */
+    uint32_t   shifted;     /* the operand of the last shift */
+    int        exchanged;   /* register just exchanged with itself, or -1 */
+    uint32_t   clock;       /* cycles executed, free-running */
+    uint32_t   last_word;   /* when the last instruction word was begun */
+    uint32_t   next_pc;     /* and the address after it */
+    uint32_t   memory_done; /* when the last load or store is finished */
     dcp_stop_t stop;
     dcp_bus_t  bus;
 } dcp_t;

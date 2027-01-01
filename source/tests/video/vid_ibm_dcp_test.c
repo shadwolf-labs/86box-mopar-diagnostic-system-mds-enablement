@@ -315,6 +315,42 @@ main(void)
         }
     }
 
+    /* CARD: a call and its return take 1 + 2 words and 1 cycle, and a cycle more
+       each, as a taken branch does. */
+    dcp_reset(&dcp);
+    code[0]   = 0xa274; /* call the word after next */
+    code[1]   = 0x0001;
+    code[2]   = 0xe7ff;
+    code[3]   = 0xa272; /* return */
+    dcp.clock = 20;
+    (void) dcp_run(&dcp, 1);
+    if ((dcp.pc != 6) || (dcp.clock != 23)) {
+        printf("call: pc %x clock %u\n", dcp.pc, dcp.clock);
+        failures++;
+    }
+    (void) dcp_run(&dcp, 1);
+    if ((dcp.pc != 4) || (dcp.clock != 25)) {
+        printf("return: pc %x clock %u\n", dcp.pc, dcp.clock);
+        failures++;
+    }
+
+    /* CARD: a load that starts one cycle after a refresh begins leaves the carry and
+       sign of the address sum, and does not make the processor wait. */
+    for (uint32_t begun = 20; begun < (20 + 131); begun++) {
+        const int early = ((begun + 2) % 131) == 1;
+
+        dcp_reset(&dcp);
+        code[0]   = 0x7ab1; /* r11 = halfword at r1 - 2 */
+        code[1]   = 0xfffe;
+        dcp.r[1]  = 0x102;
+        dcp.clock = begun;
+        (void) dcp_run(&dcp, 1);
+        if ((dcp.carry != early) || (dcp.lt == early) || (dcp.gt != early)) {
+            printf("load %u cycles after a refresh: %d %d %d\n", begun % 131, dcp.carry, dcp.lt, dcp.gt);
+            failures++;
+        }
+    }
+
     /* A loop with delay as the instruction that is delayed; every opcode must
        leave the interpreter in order, whatever it does to the program. */
     for (uint32_t op = 0; op < 0x10000; op++) {

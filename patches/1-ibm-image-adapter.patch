@@ -1,4 +1,4 @@
-From 7cfd084608591e7d48fca8189f515701ad99e75f Mon Sep 17 00:00:00 2001
+From e43ef293617b44453d7bdb07f9855c16318ae922 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 27 Dec 2026 16:19:07 +0000
 Subject: [PATCH 1/3] video: IBM PS/2 Image Adapter/A
@@ -20,15 +20,15 @@ the card, which receives the picture of the VGA.
  src/qt/qt_settingsdisplay.ui         |   16 +
  src/qt/qt_vmmanager_system.cpp       |    2 +
  src/video/CMakeLists.txt             |    6 +
- src/video/vid_ibm_dcp.c              | 1225 ++++++++++++++++++++++++++
+ src/video/vid_ibm_dcp.c              | 1252 ++++++++++++++++++++++++++
  src/video/vid_ibm_ia.c               |  672 ++++++++++++++
- src/video/vid_ibm_ia_host.c          | 1150 ++++++++++++++++++++++++
+ src/video/vid_ibm_ia_host.c          | 1150 +++++++++++++++++++++++
  src/video/vid_ibm_ia_pixel.c         |  567 ++++++++++++
  src/video/vid_table.c                |    3 +
  tests/video/CMakeLists.txt           |   21 +
- tests/video/vid_ibm_dcp_test.c       |  330 +++++++
+ tests/video/vid_ibm_dcp_test.c       |  366 ++++++++
  tests/video/vid_ibm_ia_test.c        |  555 ++++++++++++
- 21 files changed, 5048 insertions(+)
+ 21 files changed, 5111 insertions(+)
  create mode 100644 src/include/86box/vid_ibm_dcp.h
  create mode 100644 src/include/86box/vid_ibm_ia.h
  create mode 100644 src/include/86box/vid_ibm_ia_host.h
@@ -41,7 +41,7 @@ the card, which receives the picture of the VGA.
  create mode 100644 tests/video/vid_ibm_ia_test.c
 
 diff --git a/src/86box.c b/src/86box.c
-index 4dace7b69..ea485fb2c 100644
+index 4dace7b69b..ea485fb2c0 100644
 --- a/src/86box.c
 +++ b/src/86box.c
 @@ -213,6 +213,7 @@ int      powervr_enabled                        = 0;              /* (C) video o
@@ -53,7 +53,7 @@ index 4dace7b69..ea485fb2c 100644
  uint32_t mem_size                               = 0;              /* (C) memory size (Installed on
                                                                           system board)*/
 diff --git a/src/config.c b/src/config.c
-index c81e518cc..05d157bcc 100644
+index c81e518cc0..05d157bcc8 100644
 --- a/src/config.c
 +++ b/src/config.c
 @@ -1115,6 +1115,7 @@ load_video(void)
@@ -77,7 +77,7 @@ index c81e518cc..05d157bcc 100644
          ini_section_delete_var(cat, "pc98_wab");
      else
 diff --git a/src/include/86box/86box.h b/src/include/86box/86box.h
-index 0bff5f8c7..64def3c65 100644
+index 0bff5f8c7f..64def3c65a 100644
 --- a/src/include/86box/86box.h
 +++ b/src/include/86box/86box.h
 @@ -222,6 +222,7 @@ extern int      powervr_enabled;            /* (C) video option */
@@ -90,7 +90,7 @@ index 0bff5f8c7..64def3c65 100644
  extern uint32_t isa_mem_size;               /* (C) memory size (ISA Memory Cards) */
 diff --git a/src/include/86box/vid_ibm_dcp.h b/src/include/86box/vid_ibm_dcp.h
 new file mode 100644
-index 000000000..94bc870af
+index 0000000000..fbfd8a48f3
 --- /dev/null
 +++ b/src/include/86box/vid_ibm_dcp.h
 @@ -0,0 +1,134 @@
@@ -204,16 +204,16 @@ index 000000000..94bc870af
 +    uint8_t    gt;
 +    uint8_t    carry;
 +    uint8_t    overflow;
-+    uint32_t   result;     /* last result, for DCP_IO_SCAN */
-+    int        host_busy;  /* see dcp_host_busy() */
-+    int        ready;      /* instructions since flag 17 was cleared */
-+    uint32_t   upper;      /* upper half of the last longword loaded */
-+    uint32_t   shifted;    /* the operand of the last shift */
-+    int        exchanged;  /* register just exchanged with itself, or -1 */
-+    uint32_t   clock;      /* cycles executed, free-running */
-+    uint32_t   last_word;  /* when the last instruction word was begun */
-+    uint32_t   next_pc;    /* and the address after it */
-+    uint32_t   store_done; /* when the last store to memory is finished */
++    uint32_t   result;      /* last result, for DCP_IO_SCAN */
++    int        host_busy;   /* see dcp_host_busy() */
++    int        ready;       /* instructions since flag 17 was cleared */
++    uint32_t   upper;       /* upper half of the last longword loaded */
++    uint32_t   shifted;     /* the operand of the last shift */
++    int        exchanged;   /* register just exchanged with itself, or -1 */
++    uint32_t   clock;       /* cycles executed, free-running */
++    uint32_t   last_word;   /* when the last instruction word was begun */
++    uint32_t   next_pc;     /* and the address after it */
++    uint32_t   memory_done; /* when the last load or store is finished */
 +    dcp_stop_t stop;
 +    dcp_bus_t  bus;
 +} dcp_t;
@@ -230,7 +230,7 @@ index 000000000..94bc870af
 +#endif /*VIDEO_IBM_DCP_H*/
 diff --git a/src/include/86box/vid_ibm_ia.h b/src/include/86box/vid_ibm_ia.h
 new file mode 100644
-index 000000000..4d75fdd9a
+index 0000000000..4d75fdd9a1
 --- /dev/null
 +++ b/src/include/86box/vid_ibm_ia.h
 @@ -0,0 +1,23 @@
@@ -259,7 +259,7 @@ index 000000000..4d75fdd9a
 +#endif /*VIDEO_IBM_IA_H*/
 diff --git a/src/include/86box/vid_ibm_ia_host.h b/src/include/86box/vid_ibm_ia_host.h
 new file mode 100644
-index 000000000..ab36dab58
+index 0000000000..ab36dab58a
 --- /dev/null
 +++ b/src/include/86box/vid_ibm_ia_host.h
 @@ -0,0 +1,242 @@
@@ -507,7 +507,7 @@ index 000000000..ab36dab58
 +#endif /*VIDEO_IBM_IA_HOST_H*/
 diff --git a/src/include/86box/vid_ibm_ia_pixel.h b/src/include/86box/vid_ibm_ia_pixel.h
 new file mode 100644
-index 000000000..b25551267
+index 0000000000..b255512679
 --- /dev/null
 +++ b/src/include/86box/vid_ibm_ia_pixel.h
 @@ -0,0 +1,63 @@
@@ -575,7 +575,7 @@ index 000000000..b25551267
 +
 +#endif /*VIDEO_IBM_IA_PIXEL_H*/
 diff --git a/src/include/86box/video.h b/src/include/86box/video.h
-index a5c426d92..6229d4902 100644
+index a5c426d920..6229d49020 100644
 --- a/src/include/86box/video.h
 +++ b/src/include/86box/video.h
 @@ -411,6 +411,9 @@ extern const device_t mach32_onboard_pci_device;
@@ -589,7 +589,7 @@ index a5c426d92..6229d4902 100644
  extern const device_t ibm_plasma_vga_device;
  
 diff --git a/src/qt/qt_settingsdisplay.cpp b/src/qt/qt_settingsdisplay.cpp
-index 876373c2d..fcc550481 100644
+index 876373c2da..fcc550481f 100644
 --- a/src/qt/qt_settingsdisplay.cpp
 +++ b/src/qt/qt_settingsdisplay.cpp
 @@ -34,6 +34,7 @@ extern "C" {
@@ -689,7 +689,7 @@ index 876373c2d..fcc550481 100644
  SettingsDisplay::on_comboBoxCaptureCard_currentIndexChanged(int index)
  {
 diff --git a/src/qt/qt_settingsdisplay.hpp b/src/qt/qt_settingsdisplay.hpp
-index a38bcf431..cd1cfa608 100644
+index a38bcf431a..cd1cfa6080 100644
 --- a/src/qt/qt_settingsdisplay.hpp
 +++ b/src/qt/qt_settingsdisplay.hpp
 @@ -54,6 +54,9 @@ private slots:
@@ -711,7 +711,7 @@ index a38bcf431..cd1cfa608 100644
  
      int machineId = 0;
 diff --git a/src/qt/qt_settingsdisplay.ui b/src/qt/qt_settingsdisplay.ui
-index a93a46fcc..e4415b3f2 100644
+index a93a46fcc8..e4415b3f20 100644
 --- a/src/qt/qt_settingsdisplay.ui
 +++ b/src/qt/qt_settingsdisplay.ui
 @@ -326,6 +326,20 @@
@@ -745,7 +745,7 @@ index a93a46fcc..e4415b3f2 100644
    <tabstop>pushButtonConfigureWab</tabstop>
   </tabstops>
 diff --git a/src/qt/qt_vmmanager_system.cpp b/src/qt/qt_vmmanager_system.cpp
-index 33cda115a..9c9380446 100644
+index 33cda115a8..9c93804465 100644
 --- a/src/qt/qt_vmmanager_system.cpp
 +++ b/src/qt/qt_vmmanager_system.cpp
 @@ -748,6 +748,8 @@ VMManagerSystem::setupVars()
@@ -758,7 +758,7 @@ index 33cda115a..9c9380446 100644
          display_table[VMManager::Display::Name::Video].append(tr("PowerVR PCX1/PCX2 Graphics").prepend(VMManagerDetailSection::sectionSeparator));
  
 diff --git a/src/video/CMakeLists.txt b/src/video/CMakeLists.txt
-index f77414336..0309c6cd3 100644
+index f774143364..0309c6cd3d 100644
 --- a/src/video/CMakeLists.txt
 +++ b/src/video/CMakeLists.txt
 @@ -146,6 +146,12 @@ add_library(vid OBJECT
@@ -776,10 +776,10 @@ index f77414336..0309c6cd3 100644
      vid_xga.c
 diff --git a/src/video/vid_ibm_dcp.c b/src/video/vid_ibm_dcp.c
 new file mode 100644
-index 000000000..1d5ac76fd
+index 0000000000..6647839ef1
 --- /dev/null
 +++ b/src/video/vid_ibm_dcp.c
-@@ -0,0 +1,1225 @@
+@@ -0,0 +1,1252 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -1621,10 +1621,10 @@ index 000000000..1d5ac76fd
 +}
 +
 +static void
-+wait_for_store(dcp_t *dcp)
++wait_for_memory(dcp_t *dcp)
 +{
-+    if ((int32_t) (dcp->store_done - dcp->clock) > 0)
-+        dcp->clock = dcp->store_done;
++    if ((int32_t) (dcp->memory_done - dcp->clock) > 0)
++        dcp->clock = dcp->memory_done;
 +}
 +
 +/* Accesses stay within one aligned longword and halfword. A longword at an
@@ -1659,9 +1659,14 @@ index 000000000..1d5ac76fd
 +{
 +    uint32_t val;
 +
-+    wait_for_store(dcp);
-+    /* CARD: 3 cycles, or 2 up to a halfword. Only the last one needs the memory. */
-+    dcp->clock = dcp_memory_done(dcp->clock + ((size == 4) ? 1 : 0), 1);
++    wait_for_memory(dcp);
++    /* CARD: 3 cycles, or 2 up to a halfword. Only the last one needs the memory. If a
++       refresh holds it up the processor goes on, and the next access waits. */
++    dcp->clock += (size == 4) ? 1 : 0;
++    dcp->memory_done = dcp_memory_done(dcp->clock, 1);
++    if ((size < 4) && (dcp->memory_done != (dcp->clock + 1)))
++        dcp->memory_done++; /* from the speed of a row of such loads */
++    dcp->clock++;
 +
 +    if ((size == 4) && (addr & 2))
 +        return (dcp->upper << 16) | dcp->bus.read(dcp->bus.priv, addr & ~1u, 2);
@@ -1675,9 +1680,9 @@ index 000000000..1d5ac76fd
 +{
 +    /* CARD: the processor goes on during a store, but the next access to memory
 +       has to wait for it. */
-+    wait_for_store(dcp);
++    wait_for_memory(dcp);
 +    refresh_collision(dcp, dcp->clock + 1);
-+    dcp->store_done = dcp_memory_done(dcp->clock + ((size == 4) ? 2 : 1), 1);
++    dcp->memory_done = dcp_memory_done(dcp->clock + ((size == 4) ? 2 : 1), 1);
 +    upper_stored(dcp, addr, val, size);
 +
 +    if (size == 1)
@@ -1689,7 +1694,14 @@ index 000000000..1d5ac76fd
 +}
 +
 +/* 60-8F: load and store. Bit 8 is store and bits 9-10 the size, except that
-+   size 3 is a sign-extending load of a byte (bit 8 = 0) or halfword. */
++   size 3 is a sign-extending load of a byte (bit 8 = 0) or halfword.
++
++   CARD: the sign and carry of the address sum are replaced after the access. If a
++   refresh begins in the cycle before the access they stay, so that the next
++   conditional branch now and then goes the other way. Measured with every kind of load
++   and store that adds to an address, and up to 3 instructions in between. Only a load
++   of 32 bits from 4 bytes before the register did not show it; that is not explained
++   and not emulated. */
 +static void
 +op_memory(dcp_t *dcp, uint16_t op)
 +{
@@ -1701,7 +1713,9 @@ index 000000000..1d5ac76fd
 +       address was stepped; the memory test in the card's ROM relies on it. */
 +    const uint32_t data = dcp->r[d];
 +    int            size = sizes[form >> 1];
++    uint32_t       base = 0;
 +    uint32_t       addr;
++    int            early;
 +    uint32_t       val;
 +
 +    if (form == 7)
@@ -1718,17 +1732,23 @@ index 000000000..1d5ac76fd
 +        case 0x0e:
 +            dcp->r[b] -= size;
 +            addr = dcp->r[b];
++            dcp->clock++; /* CARD: only tried with a load */
 +            break;
 +        case 0x0f:
-+            addr = dcp->r[b] + sext(fetch(dcp), 16);
++            base = dcp->r[b];
++            addr = base + sext(fetch(dcp), 16);
 +            break;
 +        case 0x10:
-+            addr = dcp->r[b] + fetch32(dcp);
++            base = dcp->r[b];
++            addr = base + fetch32(dcp);
 +            break;
 +        default: /* 11h: absolute */
 +            addr = fetch32(dcp);
 +            break;
 +    }
++
++    wait_for_memory(dcp);
++    early = ((op >> 11) >= 0x0f) && ((dcp->clock % REFRESH_PERIOD) == 1);
 +
 +    if ((form < 6) && (form & 1)) {
 +        store(dcp, addr, data, size);
@@ -1743,12 +1763,17 @@ index 000000000..1d5ac76fd
 +        dcp->r[d] = val;
 +    }
 +
-+    /* Zero and sign follow the data. The others come from the address
-+       calculation and are the same for all addresses tried. */
++    /* Zero and sign follow the data. The others come from the address calculation.
++       CARD: Carry is set if nothing is added. "Less" is the opposite of the sign of a
++       sum; only one address above 2 GB was tried. */
 +    set_result(dcp, val);
 +    dcp->carry = (op >> 11) == 0x0c;
-+    dcp->lt    = (op >> 11) >= 0x0f;
-+    dcp->gt    = !dcp->lt;
++    dcp->lt    = ((op >> 11) >= 0x0f) && !(addr >> 31);
++    if (early) {
++        dcp->carry = addr < base;
++        dcp->lt    = addr >> 31;
++    }
++    dcp->gt = !dcp->lt;
 +}
 +
 +/* A2, A3, AA, AB: 1010 i01c cccc 0ttt, conditional jump, call and return. */
@@ -1773,6 +1798,7 @@ index 000000000..1d5ac76fd
 +        case 5:
 +            if (taken) {
 +                dcp->pc = pop(dcp);
++                dcp->clock++;
 +                if ((op & 15) == 5) /* return from interrupt */
 +                    dcp->flags |= DCP_FLAG_IE;
 +            }
@@ -1785,6 +1811,7 @@ index 000000000..1d5ac76fd
 +        if ((op & 15) != 0)
 +            push(dcp, dcp->pc);
 +        dcp->pc = target;
++        dcp->clock++; /* CARD: calls and returns too, like a taken branch */
 +    }
 +}
 +
@@ -2007,7 +2034,7 @@ index 000000000..1d5ac76fd
 +}
 diff --git a/src/video/vid_ibm_ia.c b/src/video/vid_ibm_ia.c
 new file mode 100644
-index 000000000..a8f8c7aae
+index 0000000000..a8f8c7aae8
 --- /dev/null
 +++ b/src/video/vid_ibm_ia.c
 @@ -0,0 +1,672 @@
@@ -2685,7 +2712,7 @@ index 000000000..a8f8c7aae
 +}
 diff --git a/src/video/vid_ibm_ia_host.c b/src/video/vid_ibm_ia_host.c
 new file mode 100644
-index 000000000..604fe35c2
+index 0000000000..604fe35c2c
 --- /dev/null
 +++ b/src/video/vid_ibm_ia_host.c
 @@ -0,0 +1,1150 @@
@@ -3841,7 +3868,7 @@ index 000000000..604fe35c2
 +}
 diff --git a/src/video/vid_ibm_ia_pixel.c b/src/video/vid_ibm_ia_pixel.c
 new file mode 100644
-index 000000000..29bfc1357
+index 0000000000..29bfc1357e
 --- /dev/null
 +++ b/src/video/vid_ibm_ia_pixel.c
 @@ -0,0 +1,567 @@
@@ -4413,7 +4440,7 @@ index 000000000..29bfc1357
 +    return val;
 +}
 diff --git a/src/video/vid_table.c b/src/video/vid_table.c
-index d7a2f7723..a7f6b4f5d 100644
+index d7a2f77234..a7f6b4f5d3 100644
 --- a/src/video/vid_table.c
 +++ b/src/video/vid_table.c
 @@ -649,6 +649,9 @@ video_post_reset(void)
@@ -4427,7 +4454,7 @@ index d7a2f7723..a7f6b4f5d 100644
          device_add(&pc98_wab_device);
  
 diff --git a/tests/video/CMakeLists.txt b/tests/video/CMakeLists.txt
-index 1e460c0c6..a49e01215 100644
+index 1e460c0c60..a49e012158 100644
 --- a/tests/video/CMakeLists.txt
 +++ b/tests/video/CMakeLists.txt
 @@ -243,6 +243,27 @@ if(BUILD_TESTING)
@@ -4460,10 +4487,10 @@ index 1e460c0c6..a49e01215 100644
          vid_svga_core_test.c
 diff --git a/tests/video/vid_ibm_dcp_test.c b/tests/video/vid_ibm_dcp_test.c
 new file mode 100644
-index 000000000..d6ba71ea6
+index 0000000000..010f51fcfb
 --- /dev/null
 +++ b/tests/video/vid_ibm_dcp_test.c
-@@ -0,0 +1,330 @@
+@@ -0,0 +1,366 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -4781,6 +4808,42 @@ index 000000000..d6ba71ea6
 +        }
 +    }
 +
++    /* CARD: a call and its return take 1 + 2 words and 1 cycle, and a cycle more
++       each, as a taken branch does. */
++    dcp_reset(&dcp);
++    code[0]   = 0xa274; /* call the word after next */
++    code[1]   = 0x0001;
++    code[2]   = 0xe7ff;
++    code[3]   = 0xa272; /* return */
++    dcp.clock = 20;
++    (void) dcp_run(&dcp, 1);
++    if ((dcp.pc != 6) || (dcp.clock != 23)) {
++        printf("call: pc %x clock %u\n", dcp.pc, dcp.clock);
++        failures++;
++    }
++    (void) dcp_run(&dcp, 1);
++    if ((dcp.pc != 4) || (dcp.clock != 25)) {
++        printf("return: pc %x clock %u\n", dcp.pc, dcp.clock);
++        failures++;
++    }
++
++    /* CARD: a load that starts one cycle after a refresh begins leaves the carry and
++       sign of the address sum, and does not make the processor wait. */
++    for (uint32_t begun = 20; begun < (20 + 131); begun++) {
++        const int early = ((begun + 2) % 131) == 1;
++
++        dcp_reset(&dcp);
++        code[0]   = 0x7ab1; /* r11 = halfword at r1 - 2 */
++        code[1]   = 0xfffe;
++        dcp.r[1]  = 0x102;
++        dcp.clock = begun;
++        (void) dcp_run(&dcp, 1);
++        if ((dcp.carry != early) || (dcp.lt == early) || (dcp.gt != early)) {
++            printf("load %u cycles after a refresh: %d %d %d\n", begun % 131, dcp.carry, dcp.lt, dcp.gt);
++            failures++;
++        }
++    }
++
 +    /* A loop with delay as the instruction that is delayed; every opcode must
 +       leave the interpreter in order, whatever it does to the program. */
 +    for (uint32_t op = 0; op < 0x10000; op++) {
@@ -4796,7 +4859,7 @@ index 000000000..d6ba71ea6
 +}
 diff --git a/tests/video/vid_ibm_ia_test.c b/tests/video/vid_ibm_ia_test.c
 new file mode 100644
-index 000000000..0cfa6a884
+index 0000000000..0cfa6a8849
 --- /dev/null
 +++ b/tests/video/vid_ibm_ia_test.c
 @@ -0,0 +1,555 @@

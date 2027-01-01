@@ -1,7 +1,7 @@
 # How it works: notes for whoever takes this further
 
 The [front page](../README.md) says what this is. The patches are made against
-86Box `c2735ffcdba991c843e828ecd0aab0f96a3e3245` (master, 1 January 2027)
+86Box `c3f9f05d71f331df81902b3181527f515c93c232` (master, 1 January 2027)
 and build there with their tests passing. Apply them in order. In function
 they are independent, so each could be its own pull request.
 
@@ -80,22 +80,21 @@ settings and no conflicts. The effect of its
 POS register was checked on the real card.
 
 The cart test of 27 December 2026 (`hardware-test/cart-test`, parts 2 and 3) compared
-both ports with the real card: 798 of 839 answers are the same. The other 41:
+both ports with the real card: 814 of 839 answers are the same. The other 25:
 
 - 16 are the times at which the status register changes while a character is sent,
   mostly by less than 0.1 ms, and at the slowest speed tried by up to 0.26 ms.
 - 3 name the slot the card was found in.
-- 6: an interrupt that is already pending does not reach the interrupt line when
-  OUT2 is switched on after it. On the real card it does, at all six addresses tried.
-- 8: in loopback a character of 5 bits comes back with 8. On the real card, the
-  built-in port and the modem it comes back with 5.
-- 2: a break in loopback also reports a parity error, with parity switched off. The
-  real card does not.
 - 6 are what the receiver or status register holds before anything was received, or
   after a break.
 
 Apart from the slot, all of this is in 86Box's own `serial_ns8250.c`, which this card
-uses as it is.
+uses as it is. Another 16 answers differed until 86Box fixed its serial port on 1 January
+2027: a pending interrupt when OUT2 is switched on, and the length of characters and the
+parity of a break in loopback.
+
+The card has been in 86Box's branch `version/next` since 31 December 2026. The patch here
+includes the fix that BlueRain-debug made to it there, for ports that are switched off.
 
 ## How to check it
 

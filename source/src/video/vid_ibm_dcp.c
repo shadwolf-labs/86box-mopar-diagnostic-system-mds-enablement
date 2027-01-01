@@ -839,10 +839,10 @@ op_register(dcp_t *dcp, uint16_t op)
 }
 
 static void
-wait_for_store(dcp_t *dcp)
+wait_for_memory(dcp_t *dcp)
 {
-    if ((int32_t) (dcp->store_done - dcp->clock) > 0)
-        dcp->clock = dcp->store_done;
+    if ((int32_t) (dcp->memory_done - dcp->clock) > 0)
+        dcp->clock = dcp->memory_done;
 }
 
 /* Accesses stay within one aligned longword and halfword. A longword at an
@@ -877,9 +877,14 @@ load(dcp_t *dcp, uint32_t addr, int size)
 {
     uint32_t val;
 
-    wait_for_store(dcp);
-    /* CARD: 3 cycles, or 2 up to a halfword. Only the last one needs the memory. */
-    dcp->clock = dcp_memory_done(dcp->clock + ((size == 4) ? 1 : 0), 1);
+    wait_for_memory(dcp);
+    /* CARD: 3 cycles, or 2 up to a halfword. Only the last one needs the memory. If a
+       refresh holds it up the processor goes on, and the next access waits. */
+    dcp->clock += (size == 4) ? 1 : 0;
+    dcp->memory_done = dcp_memory_done(dcp->clock, 1);
+    if ((size < 4) && (dcp->memory_done != (dcp->clock + 1)))
+        dcp->memory_done++; /* from the speed of a row of such loads */
+    dcp->clock++;
 
     if ((size == 4) && (addr & 2))
         return (dcp->upper << 16) | dcp->bus.read(dcp->bus.priv, addr & ~1u, 2);
@@ -893,9 +898,9 @@ store(dcp_t *dcp, uint32_t addr, uint32_t val, int size)
 {
     /* CARD: the processor goes on during a store, but the next access to memory
        has to wait for it. */
-    wait_for_store(dcp);
+    wait_for_memory(dcp);
     refresh_collision(dcp, dcp->clock + 1);
-    dcp->store_done = dcp_memory_done(dcp->clock + ((size == 4) ? 2 : 1), 1);
+    dcp->memory_done = dcp_memory_done(dcp->clock + ((size == 4) ? 2 : 1), 1);
     upper_stored(dcp, addr, val, size);
 
     if (size == 1)
@@ -907,7 +912,14 @@ store(dcp_t *dcp, uint32_t addr, uint32_t val, int size)
 }
 
 /* 60-8F: load and store. Bit 8 is store and bits 9-10 the size, except that
-   size 3 is a sign-extending load of a byte (bit 8 = 0) or halfword. */
+   size 3 is a sign-extending load of a byte (bit 8 = 0) or halfword.
+
+   CARD: the sign and carry of the address sum are replaced after the access. If a
+   refresh begins in the cycle before the access they stay, so that the next
+   conditional branch now and then goes the other way. Measured with every kind of load
+   and store that adds to an address, and up to 3 instructions in between. Only a load
+   of 32 bits from 4 bytes before the register did not show it; that is not explained
+   and not emulated. */
 static void
 op_memory(dcp_t *dcp, uint16_t op)
 {
@@ -919,7 +931,9 @@ op_memory(dcp_t *dcp, uint16_t op)
        address was stepped; the memory test in the card's ROM relies on it. */
     const uint32_t data = dcp->r[d];
     int            size = sizes[form >> 1];
+    uint32_t       base = 0;
     uint32_t       addr;
+    int            early;
     uint32_t       val;
 
     if (form == 7)
@@ -936,17 +950,23 @@ op_memory(dcp_t *dcp, uint16_t op)
         case 0x0e:
             dcp->r[b] -= size;
             addr = dcp->r[b];
+            dcp->clock++; /* CARD: only tried with a load */
             break;
         case 0x0f:
-            addr = dcp->r[b] + sext(fetch(dcp), 16);
+            base = dcp->r[b];
+            addr = base + sext(fetch(dcp), 16);
             break;
         case 0x10:
-            addr = dcp->r[b] + fetch32(dcp);
+            base = dcp->r[b];
+            addr = base + fetch32(dcp);
             break;
         default: /* 11h: absolute */
             addr = fetch32(dcp);
             break;
     }
+
+    wait_for_memory(dcp);
+    early = ((op >> 11) >= 0x0f) && ((dcp->clock % REFRESH_PERIOD) == 1);
 
     if ((form < 6) && (form & 1)) {
         store(dcp, addr, data, size);
@@ -961,12 +981,17 @@ op_memory(dcp_t *dcp, uint16_t op)
         dcp->r[d] = val;
     }
 
-    /* Zero and sign follow the data. The others come from the address
-       calculation and are the same for all addresses tried. */
+    /* Zero and sign follow the data. The others come from the address calculation.
+       CARD: Carry is set if nothing is added. "Less" is the opposite of the sign of a
+       sum; only one address above 2 GB was tried. */
     set_result(dcp, val);
     dcp->carry = (op >> 11) == 0x0c;
-    dcp->lt    = (op >> 11) >= 0x0f;
-    dcp->gt    = !dcp->lt;
+    dcp->lt    = ((op >> 11) >= 0x0f) && !(addr >> 31);
+    if (early) {
+        dcp->carry = addr < base;
+        dcp->lt    = addr >> 31;
+    }
+    dcp->gt = !dcp->lt;
 }
 
 /* A2, A3, AA, AB: 1010 i01c cccc 0ttt, conditional jump, call and return. */
@@ -991,6 +1016,7 @@ op_sequencer(dcp_t *dcp, uint16_t op)
         case 5:
             if (taken) {
                 dcp->pc = pop(dcp);
+                dcp->clock++;
                 if ((op & 15) == 5) /* return from interrupt */
                     dcp->flags |= DCP_FLAG_IE;
             }
@@ -1003,6 +1029,7 @@ op_sequencer(dcp_t *dcp, uint16_t op)
         if ((op & 15) != 0)
             push(dcp, dcp->pc);
         dcp->pc = target;
+        dcp->clock++; /* CARD: calls and returns too, like a taken branch */
     }
 }
 

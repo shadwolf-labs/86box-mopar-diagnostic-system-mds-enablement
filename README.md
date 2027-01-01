@@ -12,11 +12,16 @@ IBM PS/2 that it does not have yet:**
 They are three separate patches. Each adds new files and only lists itself in
 the existing ones; nothing 86Box already does is changed.
 
-> **Where this stands (31 December 2026).** The MDS runs. IBM's own display drivers
+> **Where this stands (1 January 2027).** The MDS runs. IBM's own display drivers
 > for DOS, Windows 3.1 and OS/2 1.3 now run too: the palette signal that stopped
 > them was measured on the real card on 29 December and is now understood. The Image
-> Adapter/A gives the same answer as my real card in 3,526 of 3,535 cases of the
-> largest test (99.7%).
+> Adapter/A gives the same answer as my real card in 3,519 of 3,535 cases of the
+> largest test (99.5%).
+>
+> **The serial card is part of 86Box now.** Josh Rodd brought it over from here
+> ([pull request 10781](https://github.com/86Box/86Box/pull/10781)); it is in the branch
+> for the next version. Three bugs reported from this project were fixed in 86Box itself,
+> see [below](#bugs-in-86box-found-on-the-way-fixed).
 >
 > What is still open is small and listed under [what is left](#what-is-left).
 
@@ -81,7 +86,7 @@ have one of these manuals, please open an issue.** It could settle what is left.
 | IBM's later DOS driver, version 2.10 | Works, as on the real cart |
 | Windows 3.1 with IBM's display driver 2.10 | Works: starts, shows its desktop, **as on the real cart** |
 | OS/2 1.3 with IBM's display driver 2.01 | Works: starts, shows its desktop |
-| AIX PS/2 1.3 with IBM's display driver 1.2.1 | Starts up to the login prompt, **with wrong colors** ([why](#what-is-left)) |
+| AIX PS/2 1.3 with IBM's display driver 1.2.1 | Works: starts up to the login prompt ([its colors](#what-is-left)) |
 | Windows 3.1, OS/2 1.3 and AIX on the VGA picture, passed through the card | Works |
 | OS/2 2.x and AutoCAD drivers | Not tried |
 
@@ -108,9 +113,9 @@ answers compared:
 
 | | Same as the real card |
 |---|---|
-| **Image Adapter/A, largest test (28 December 2026)** | **3,526 of 3,535** |
+| **Image Adapter/A, largest test (28 December 2026)** | **3,519 of 3,535** |
 | - memory window and program memory | 261 of 261 |
-| - calculations, loads, stores and jumps | 2,727 of 2,733 |
+| - calculations, loads, stores and jumps | 2,720 of 2,733 |
 | - long random series of instructions | 164 of 165 |
 | - random drawings | 129 of 130 |
 | - palette flags and picture checksums | 245 of 246 |
@@ -124,73 +129,82 @@ answers compared:
 | - pauses for memory refresh, 96 patterns of 512 probes, each started at the right point (31 December 2026) | 49,152 of 49,152 |
 | - conditions 8 to 12 and 14, after many instructions (29 December 2026) | 2,016 of 2,016 |
 | - drawing with 1-bit pixels (29 and 30 December 2026) | 496 of 496 |
-| - multiplications and divisions that overlap (31 December 2026) | 94.5%; the card agrees with itself in 95.7% |
+| - multiplications and divisions that overlap (31 December 2026) | 95.2%; the card agrees with itself in 95.7% |
+| - loads and stores at every place of the refresh rhythm, 348 programs of 512 passes (1 January 2027) | 176,864 of 178,176 passes |
 | - what IBM's DOS driver 2.10 does to the ports as it starts (31 December 2026) | 912 of 912 |
 | **MC-GPIB** | |
 | - earlier tests, all answers | 3,229 of 3,248 |
 | - the cart test of 27 December 2026 | 303 of 303 |
 | **Dual Async Adapter/A** | |
-| - the cart test of 27 December 2026 | 798 of 839 |
+| - the cart test of 27 December 2026 | 814 of 839 |
 
-The cases left in the largest display card test were repeated on 31 December, most of
-them many times. Two, a drawing and a checksum, were bad readings: every repetition
-agrees with the emulator. In six a condition is sometimes read too late after a load.
-They come back at regular intervals, so this follows the card's timing and is no
-defect. One random series is not explained.
+Of the 16 cases left in the largest display card test, two, a drawing and a checksum,
+were bad readings: every repetition agrees with the emulator. One random series is not
+explained. The other 13 are an oddity of the card. Right after a load or store, a
+conditional jump now and then goes the wrong way, if the card's memory paused at just
+that moment. The real card did this in 6 of 1,130 cases and the emulated one does it in
+7, but not in the same ones, as that depends on the exact cycle in which each began.
+(Before this was emulated the count was 3,526, as the emulated card never slipped.) The
+test of 1 January 2027 in the table is about this.
 
 Another 115 random series are not in the total, because they start a multiplication or
 division while another is running. The emulated card matches 107 of them.
 
-Of the serial card's 41 differences, 16 are small differences in timing and 3 only
-name the slot the card is in. The rest come from 86Box's own serial port, which the
-card uses unchanged: an interrupt that is lost when it is switched on in an unusual
-order, short characters in loopback, and some status values after a break or a
-reset. See [how-it-works.md](docs/how-it-works.md#the-serial-card).
+Of the serial card's 25 differences, 16 are small differences in timing and 3 only
+name the slot the card is in. The rest are some values after a break or a reset, from
+86Box's own serial port, which the card uses unchanged. See [how-it-works.md](docs/how-it-works.md#the-serial-card).
 
 These numbers cover what was tested, and the largest test was aimed at the weak
-spots. They do not mean that 99.7% of everything the card can do is right.
+spots. They do not mean that 99.5% of everything the card can do is right.
 
 The differences are explained in [hardware-notes.md](docs/hardware-notes.md) and
 [how-it-works.md](docs/how-it-works.md). The test programs, with source, are in
-[`hardware-test/`](hardware-test), with the results of the GPIB card and of ten
+[`hardware-test/`](hardware-test), with the results of the GPIB card and of eleven
 of the display card tests.
 
 ### What is left
 
 1. **Small things that no software is known to use:** one signal of the processor
-   (condition 12), a condition that is read late once in a while after a load, the
-   watch on the PC's memory, and a few ports whose use freezes the real computer.
-2. **AIX's colors need a change in 86Box's VGA**, not in the card. See below.
+   (condition 12), the watch on the PC's memory, and a few ports whose use freezes the
+   real computer.
 
 **AIX's colors.** AIX reads its colors back from the VGA and loads them into the card one
-place off. The real VGA of a Model 80 does this to it as well. But 86Box's VGA then
-gives the wrong color first, which makes the background green. With a VGA that
-answers like the real one (all 1,566 answers of AIX's conversation are the same), the
-login prompt is blue on almost black. That the text is blue instead of green seems to
+place off. The real VGA of a Model 80 does this to it as well. 86Box's VGA gave the wrong
+color first, which made the background green. That was fixed in 86Box on 1 January 2027;
+the login prompt is now blue on black. That the text is blue instead of green seems to
 be AIX's own mistake; AIX itself has not been run on the real cart.
-[The details](docs/hardware-notes.md#the-palette-of-the-real-vga) are measured. This is
-86Box's own code, so it is not part of the patches here.
+[The details](docs/hardware-notes.md#the-palette-of-the-real-vga) are measured.
 
 **Not emulated:** the printer and scanner daughtercard of the Image Adapter/A,
 and its versions with 2 MB of video memory. **Not tested:** anything connected to the serial ports, and
 the parts of the MDS that talk to a vehicle.
 
-## A bug in 86Box found on the way (fixed)
+## Bugs in 86Box found on the way (fixed)
 
-**Fixed in 86Box on 27 December 2026**, a few hours after it was reported
+All were found by comparing 86Box with the real machine. They affected it without any of
+these cards.
+
+**The serial port**, fixed on 1 January 2027
+([issue 10828](https://github.com/86Box/86Box/issues/10828),
+[pull request 10834](https://github.com/86Box/86Box/pull/10834)): an interrupt could be
+lost, and two things were wrong in loopback. Thank you, BlueRain-debug!
+
+**The colors of the VGA**, fixed on 1 January 2027
+([issue 10830](https://github.com/86Box/86Box/issues/10830)): the wrong color was read
+first after an unusual order of steps, as in AIX. Thank you, OBattler!
+
+**The keyboard**, fixed on 27 December 2026, a few hours after it was reported
 ([issue 10543](https://github.com/86Box/86Box/issues/10543),
 [commit be2d85a](https://github.com/86Box/86Box/commit/be2d85a25ca11793f4fab00f7b381cfb90e69c51)).
-Thank you, OBattler! Versions from before that day still have it.
+Thank you, OBattler! Versions from before these days still have them.
 
 With the cards working, the MDS still took far longer to start than the real
 cart. The cause was not in the cards: 86Box loses the "I'm fine" message of the
 keyboard at power-on, and several PS/2 and PS/1 machines then wait for it. On a
 Model 80 that is about 21 seconds at every start.
 
-It was found through this project, by comparing with the real machine. See the
-[bug report](docs/keyboard-bug-report.md) and a
-[fix for older versions](patches/keyboard-possible-fix.patch). It affected 86Box without
-any of these cards.
+See the [bug report](docs/keyboard-bug-report.md) and a
+[fix for older versions](patches/keyboard-possible-fix.patch).
 
 ## Using it
 
@@ -199,13 +213,14 @@ You need to build 86Box yourself; there is no ready-made program here.
 ```
 git clone https://github.com/86Box/86Box
 cd 86Box
-git checkout c2735ffcdba991c843e828ecd0aab0f96a3e3245
+git checkout c3f9f05d71f331df81902b3181527f515c93c232
 git apply 1-ibm-image-adapter.patch
 git apply 2-ibm-dual-async-adapter.patch
 git apply 3-ni-mc-gpib.patch
 ```
 
-That is 86Box as of 31 December 2026. Then build it as
+That is 86Box as of 1 January 2027. In the branch `version/next` leave out the second
+patch, as the serial card is already there. Then build it as
 [86Box's documentation](https://86box.readthedocs.io/) describes.
 
 The Image Adapter/A needs a copy of its ROM (16 KB) as
