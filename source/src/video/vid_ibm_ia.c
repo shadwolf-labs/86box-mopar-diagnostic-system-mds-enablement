@@ -114,7 +114,7 @@
 
 /* The processor runs in slices of this length. */
 #define IA_SLICE_US     50
-#define IA_SLICE_CYCLES 417 /* 120 ns each (DCP) */
+#define IA_SLICE_CYCLES 419 /* CARD: at 8.375 MHz; DCP says 120 ns each */
 
 /* DRV programs IRQ 2, which a PS/2 receives as IRQ 9. */
 #define IA_IRQ (1 << 9)

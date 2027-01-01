@@ -203,7 +203,7 @@ update_frame_length(ia_host_t *ia)
     ia->frame_active = 131945;
     if ((columns < 256) || (lines < 128) || (shown >= lines))
         return;
-    ia->frame_cycles = (uint32_t) ((columns * lines) / mhz / 0.12);
+    ia->frame_cycles = (uint32_t) ((columns * lines) / mhz * 8.375);
     ia->frame_active = (uint32_t) ((uint64_t) ia->frame_cycles * shown / lines);
 }
 
@@ -388,7 +388,7 @@ ds_write(ia_host_t *ia, uint8_t *index, uint16_t val)
    Command 77h waits for the next line, copies it and counts register 45h down
    by one for each pixel. */
 
-#define VGA_LINE_CYCLES 265 /* 31.78 us, in every VGA mode */
+#define VGA_LINE_CYCLES 266 /* 31.78 us, in every VGA mode */
 #define VGA_BLANK       49  /* 5.9 us, CARD */
 #define VGA_SYNC_AFTER  5   /* lines from the end of the picture to sync */
 
@@ -573,7 +573,7 @@ ia_dcp_io_write(void *priv, uint8_t reg, uint32_t val)
         ia_host_raise(ia, IA_STATUS_DCP);
         dcp_host_busy(&ia->dcp, 1);
     } else if (reg >= 0x60)
-        ia->drawing_done = ia->dcp.clock + ia_pixel_command(ia, reg, val);
+        ia->drawing_done = ia_pixel_command(ia, reg, val);
 }
 
 /* External branch conditions. 10 stays true until the PC has taken the last

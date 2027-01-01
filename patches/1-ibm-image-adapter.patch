@@ -1,4 +1,4 @@
-From 4fc675f528a4ed006c96c9650c95a8860dc7a656 Mon Sep 17 00:00:00 2001
+From aa07a04057f60811f97972f160437f5378775b61 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 27 Dec 2026 16:19:07 +0000
 Subject: [PATCH 1/3] video: IBM PS/2 Image Adapter/A
@@ -10,7 +10,7 @@ the card, which receives the picture of the VGA.
  src/86box.c                          |    1 +
  src/config.c                         |    6 +
  src/include/86box/86box.h            |    1 +
- src/include/86box/vid_ibm_dcp.h      |  129 +++
+ src/include/86box/vid_ibm_dcp.h      |  133 +++
  src/include/86box/vid_ibm_ia.h       |   23 +
  src/include/86box/vid_ibm_ia_host.h  |  242 ++++++
  src/include/86box/vid_ibm_ia_pixel.h |   63 ++
@@ -20,15 +20,15 @@ the card, which receives the picture of the VGA.
  src/qt/qt_settingsdisplay.ui         |   16 +
  src/qt/qt_vmmanager_system.cpp       |    2 +
  src/video/CMakeLists.txt             |    6 +
- src/video/vid_ibm_dcp.c              | 1113 +++++++++++++++++++++++++
+ src/video/vid_ibm_dcp.c              | 1162 ++++++++++++++++++++++++++
  src/video/vid_ibm_ia.c               |  672 +++++++++++++++
- src/video/vid_ibm_ia_host.c          | 1150 ++++++++++++++++++++++++++
- src/video/vid_ibm_ia_pixel.c         |  556 +++++++++++++
+ src/video/vid_ibm_ia_host.c          | 1150 +++++++++++++++++++++++++
+ src/video/vid_ibm_ia_pixel.c         |  567 +++++++++++++
  src/video/vid_table.c                |    3 +
  tests/video/CMakeLists.txt           |   21 +
- tests/video/vid_ibm_dcp_test.c       |  288 +++++++
- tests/video/vid_ibm_ia_test.c        |  555 +++++++++++++
- 21 files changed, 4878 insertions(+)
+ tests/video/vid_ibm_dcp_test.c       |  302 +++++++
+ tests/video/vid_ibm_ia_test.c        |  555 ++++++++++++
+ 21 files changed, 4956 insertions(+)
  create mode 100644 src/include/86box/vid_ibm_dcp.h
  create mode 100644 src/include/86box/vid_ibm_ia.h
  create mode 100644 src/include/86box/vid_ibm_ia_host.h
@@ -90,10 +90,10 @@ index 0bff5f8c7..64def3c65 100644
  extern uint32_t isa_mem_size;               /* (C) memory size (ISA Memory Cards) */
 diff --git a/src/include/86box/vid_ibm_dcp.h b/src/include/86box/vid_ibm_dcp.h
 new file mode 100644
-index 000000000..67f4d7ab2
+index 000000000..afa3c122a
 --- /dev/null
 +++ b/src/include/86box/vid_ibm_dcp.h
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,133 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -210,6 +210,8 @@ index 000000000..67f4d7ab2
 +    uint32_t   upper;      /* upper half of the last longword loaded */
 +    uint32_t   shifted;    /* the operand of the last shift */
 +    uint32_t   clock;      /* cycles executed, free-running */
++    uint32_t   last_word;  /* when the last instruction word was begun */
++    uint32_t   next_pc;    /* and the address after it */
 +    uint32_t   store_done; /* when the last store to memory is finished */
 +    dcp_stop_t stop;
 +    dcp_bus_t  bus;
@@ -221,6 +223,8 @@ index 000000000..67f4d7ab2
 +extern void dcp_host_busy(dcp_t *dcp, int busy);
 +/* Execute for about count cycles and return the number used. */
 +extern int dcp_run(dcp_t *dcp, int count);
++/* When something ends that begins at cycle and needs the memory count times. */
++extern uint32_t dcp_memory_done(uint32_t cycle, uint32_t count);
 +
 +#endif /*VIDEO_IBM_DCP_H*/
 diff --git a/src/include/86box/vid_ibm_ia.h b/src/include/86box/vid_ibm_ia.h
@@ -502,7 +506,7 @@ index 000000000..ab36dab58
 +#endif /*VIDEO_IBM_IA_HOST_H*/
 diff --git a/src/include/86box/vid_ibm_ia_pixel.h b/src/include/86box/vid_ibm_ia_pixel.h
 new file mode 100644
-index 000000000..86578082b
+index 000000000..b25551267
 --- /dev/null
 +++ b/src/include/86box/vid_ibm_ia_pixel.h
 @@ -0,0 +1,63 @@
@@ -560,9 +564,9 @@ index 000000000..86578082b
 +/* The mix that puts the source in place of the destination. */
 +#define IA_MIX_REPLACE 5
 +
-+/* A write to local I/O location reg (60h or above). Returns the processor
-+   cycles until the drawing unit can take the next one. */
-+extern int ia_pixel_command(ia_host_t *ia, uint8_t reg, uint32_t val);
++/* A write to local I/O location reg (60h or above). Returns the processor cycle
++   from which on the drawing unit can take the next one. */
++extern uint32_t ia_pixel_command(ia_host_t *ia, uint8_t reg, uint32_t val);
 +/* A read of local I/O location 6Ch to 6Eh. */
 +extern uint32_t ia_pixel_read(ia_host_t *ia, uint8_t reg);
 +/* One step of a line drawn by the processor's line instruction. */
@@ -771,10 +775,10 @@ index f77414336..0309c6cd3 100644
      vid_xga.c
 diff --git a/src/video/vid_ibm_dcp.c b/src/video/vid_ibm_dcp.c
 new file mode 100644
-index 000000000..bdbe8bdea
+index 000000000..44234531c
 --- /dev/null
 +++ b/src/video/vid_ibm_dcp.c
-@@ -0,0 +1,1113 @@
+@@ -0,0 +1,1162 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -842,13 +846,55 @@ index 000000000..bdbe8bdea
 +    return (val ^ sign) - sign;
 +}
 +
++/* CARD: every 131 cycles (15.6 microseconds) neither the instruction RAM nor the
++   data memory can be used for 3 cycles, surely because they are refreshed then.
++   49,152 measurements agree with this rhythm. Where in it a program starts is
++   chance. */
++#define REFRESH_PERIOD 131
++#define REFRESH_CYCLES 3
++
++/* The first cycle from this one on in which memory can be used. */
++static uint32_t
++after_refresh(uint32_t cycle)
++{
++    const uint32_t phase = cycle % REFRESH_PERIOD;
++
++    return (phase < REFRESH_CYCLES) ? (cycle + REFRESH_CYCLES - phase) : cycle;
++}
++
++/* CARD: a store, or reading a product or quotient, costs one more cycle if a refresh
++   begins in just this one. */
++static void
++refresh_collision(dcp_t *dcp, uint32_t cycle)
++{
++    if ((cycle % REFRESH_PERIOD) == 0)
++        dcp->clock++;
++}
++
++/* The end of something that needs the memory in each of so many cycles. */
++uint32_t
++dcp_memory_done(uint32_t cycle, uint32_t count)
++{
++    while (count-- > 0)
++        cycle = after_refresh(cycle) + 1;
++    return cycle;
++}
++
++/* DCP: one cycle per instruction word. Each is fetched during the first cycle of
++   the word before, or after a jump during the last cycle of the jump. So a refresh
++   is hidden if the word before takes long enough. */
 +static uint16_t
 +fetch(dcp_t *dcp)
 +{
-+    const uint16_t val = dcp->bus.fetch(dcp->bus.priv, dcp->pc);
++    const uint16_t val   = dcp->bus.fetch(dcp->bus.priv, dcp->pc);
++    const uint32_t ready = after_refresh((dcp->pc == dcp->next_pc) ? dcp->last_word : (dcp->clock - 1)) + 1;
 +
++    if ((int32_t) (ready - dcp->clock) > 0)
++        dcp->clock = ready;
++    dcp->last_word = dcp->clock;
++    dcp->clock++;
 +    dcp->pc += 2;
-+    dcp->clock++; /* DCP: one cycle per instruction word */
++    dcp->next_pc = dcp->pc;
 +    return val;
 +}
 +
@@ -983,12 +1029,16 @@ index 000000000..bdbe8bdea
 +static uint32_t
 +io_read(dcp_t *dcp, uint8_t reg)
 +{
++    uint32_t begun;
++
 +    switch (reg) {
 +        case DCP_IO_FLAGS:
 +            return dcp->flags;
 +        case DCP_IO_RH: /* CARD: waits until the result is there */
 +        case DCP_IO_RL:
++            begun = dcp->clock - 1;
 +            unit_finish(dcp);
++            refresh_collision(dcp, begun);
 +            return (reg == DCP_IO_RH) ? (uint32_t) dcp->unit.high : dcp->unit.low;
 +        case DCP_IO_LOOP:
 +            return dcp->loop;
@@ -1342,14 +1392,15 @@ index 000000000..bdbe8bdea
 +    }
 +}
 +
-+/* Reading or writing the result waits for the end. */
++/* Reading or writing the result waits for the end, but not for the last cycle. */
 +static void
 +unit_finish(dcp_t *dcp)
 +{
-+    dcp_unit_t *unit = &dcp->unit;
++    dcp_unit_t    *unit = &dcp->unit;
++    const uint32_t last = unit->duration - 1;
 +
-+    if ((dcp->clock - unit->start) < unit->duration)
-+        dcp->clock = unit->start + unit->duration;
++    if ((unit->duration != 0) && ((dcp->clock - unit->start) < last))
++        dcp->clock = unit->start + last;
 +    unit_run(dcp);
 +}
 +
@@ -1607,7 +1658,8 @@ index 000000000..bdbe8bdea
 +    uint32_t val;
 +
 +    wait_for_store(dcp);
-+    dcp->clock += (size == 4) ? 2 : 1; /* CARD: 3 cycles, or 2 up to a halfword */
++    /* CARD: 3 cycles, or 2 up to a halfword. Only the last one needs the memory. */
++    dcp->clock = dcp_memory_done(dcp->clock + ((size == 4) ? 1 : 0), 1);
 +
 +    if ((size == 4) && (addr & 2))
 +        return (dcp->upper << 16) | dcp->bus.read(dcp->bus.priv, addr & ~1u, 2);
@@ -1622,7 +1674,8 @@ index 000000000..bdbe8bdea
 +    /* CARD: the processor goes on during a store, but the next access to memory
 +       has to wait for it. */
 +    wait_for_store(dcp);
-+    dcp->store_done = dcp->clock + ((size == 4) ? 3 : 2);
++    refresh_collision(dcp, dcp->clock + 1);
++    dcp->store_done = dcp_memory_done(dcp->clock + ((size == 4) ? 2 : 1), 1);
 +    upper_stored(dcp, addr, val, size);
 +
 +    if (size == 1)
@@ -1890,7 +1943,7 @@ index 000000000..bdbe8bdea
 +}
 diff --git a/src/video/vid_ibm_ia.c b/src/video/vid_ibm_ia.c
 new file mode 100644
-index 000000000..feb2fdfb0
+index 000000000..a8f8c7aae
 --- /dev/null
 +++ b/src/video/vid_ibm_ia.c
 @@ -0,0 +1,672 @@
@@ -2010,7 +2063,7 @@ index 000000000..feb2fdfb0
 +
 +/* The processor runs in slices of this length. */
 +#define IA_SLICE_US     50
-+#define IA_SLICE_CYCLES 417 /* 120 ns each (DCP) */
++#define IA_SLICE_CYCLES 419 /* CARD: at 8.375 MHz; DCP says 120 ns each */
 +
 +/* DRV programs IRQ 2, which a PS/2 receives as IRQ 9. */
 +#define IA_IRQ (1 << 9)
@@ -2568,7 +2621,7 @@ index 000000000..feb2fdfb0
 +}
 diff --git a/src/video/vid_ibm_ia_host.c b/src/video/vid_ibm_ia_host.c
 new file mode 100644
-index 000000000..4f6541771
+index 000000000..604fe35c2
 --- /dev/null
 +++ b/src/video/vid_ibm_ia_host.c
 @@ -0,0 +1,1150 @@
@@ -2777,7 +2830,7 @@ index 000000000..4f6541771
 +    ia->frame_active = 131945;
 +    if ((columns < 256) || (lines < 128) || (shown >= lines))
 +        return;
-+    ia->frame_cycles = (uint32_t) ((columns * lines) / mhz / 0.12);
++    ia->frame_cycles = (uint32_t) ((columns * lines) / mhz * 8.375);
 +    ia->frame_active = (uint32_t) ((uint64_t) ia->frame_cycles * shown / lines);
 +}
 +
@@ -2962,7 +3015,7 @@ index 000000000..4f6541771
 +   Command 77h waits for the next line, copies it and counts register 45h down
 +   by one for each pixel. */
 +
-+#define VGA_LINE_CYCLES 265 /* 31.78 us, in every VGA mode */
++#define VGA_LINE_CYCLES 266 /* 31.78 us, in every VGA mode */
 +#define VGA_BLANK       49  /* 5.9 us, CARD */
 +#define VGA_SYNC_AFTER  5   /* lines from the end of the picture to sync */
 +
@@ -3147,7 +3200,7 @@ index 000000000..4f6541771
 +        ia_host_raise(ia, IA_STATUS_DCP);
 +        dcp_host_busy(&ia->dcp, 1);
 +    } else if (reg >= 0x60)
-+        ia->drawing_done = ia->dcp.clock + ia_pixel_command(ia, reg, val);
++        ia->drawing_done = ia_pixel_command(ia, reg, val);
 +}
 +
 +/* External branch conditions. 10 stays true until the PC has taken the last
@@ -3724,10 +3777,10 @@ index 000000000..4f6541771
 +}
 diff --git a/src/video/vid_ibm_ia_pixel.c b/src/video/vid_ibm_ia_pixel.c
 new file mode 100644
-index 000000000..4ce0f745d
+index 000000000..29bfc1357
 --- /dev/null
 +++ b/src/video/vid_ibm_ia_pixel.c
-@@ -0,0 +1,556 @@
+@@ -0,0 +1,567 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -4157,25 +4210,36 @@ index 000000000..4ce0f745d
 +    ia->dcp_io[IA_PIX_SRC] = end;
 +}
 +
-+/* How long the drawing unit is busy, in processor cycles. It moves 32 bits of
-+   pixels per cycle, and a command takes 3 more. If the old pixels are needed,
-+   because a pixel covers only a part of its byte, or for a mix or a compare, it
-+   has to read them first. CARD: 99 timed programs, most of them drawing
-+   runs of 1 to 256 pixels, take as long as on the card, within 2.5%. */
++/* When the drawing unit has finished a command that takes so many cycles, if the
++   memory is not used in the first ones. */
 +static uint32_t
-+drawing_time(const ia_host_t *ia, uint32_t count)
++finished(const ia_host_t *ia, uint32_t cycles, uint32_t first)
 +{
-+    const uint32_t bits  = count << PIXELS_LOG2(ia->dcp_io[IA_PIX_DST_MODE]);
-+    const uint32_t words = ((bits / 8) + 1) / 4;
-+
-+    if ((ia->dcp_io[IA_PIX_FG_MIX] != IA_MIX_REPLACE) || (ia->dcp_io[IA_PIX_COMPARE_FN] != 0))
-+        return 5 + (words ? ((words * 5 - 1) / 2) : 0);
-+    return ((bits < 8) ? 5 : 3) + words;
++    if (cycles <= first)
++        return ia->dcp.clock + cycles;
++    return dcp_memory_done(ia->dcp.clock + first, cycles - first);
 +}
 +
-+/* A write to local I/O location reg, 60h or above. Returns the cycles until the
-+   drawing unit is free again. */
-+int
++/* When the drawing unit has drawn count pixels. It moves 32 bits of pixels per
++   cycle, and a command takes 3 more. If the old pixels are needed, because a pixel
++   covers only a part of its byte, or for a mix or a compare, it has to read them
++   first. CARD: 99 timed programs, most of them drawing runs of 1 to 256 pixels,
++   take as long as on the card, within 1%, nearly all within 0.2%. */
++static uint32_t
++drawing_finished(const ia_host_t *ia, uint32_t count)
++{
++    const uint32_t bits   = count << PIXELS_LOG2(ia->dcp_io[IA_PIX_DST_MODE]);
++    const uint32_t words  = ((bits / 8) + 1) / 4;
++    uint32_t       cycles = ((bits < 8) ? 5 : 3) + words;
++
++    if ((ia->dcp_io[IA_PIX_FG_MIX] != IA_MIX_REPLACE) || (ia->dcp_io[IA_PIX_COMPARE_FN] != 0))
++        cycles = 5 + (words ? ((words * 5 - 1) / 2) : 0);
++    return finished(ia, cycles, 4);
++}
++
++/* A write to local I/O location reg, 60h or above. Returns the cycle from which on
++   the drawing unit is free again. */
++uint32_t
 +ia_pixel_command(ia_host_t *ia, uint8_t reg, uint32_t val)
 +{
 +    const uint32_t dst_mode = ia->dcp_io[IA_PIX_DST_MODE];
@@ -4263,15 +4327,15 @@ index 000000000..4ce0f745d
 +        case 0x7d: /* fetch val + 1 source pixels */
 +            count = (val & 0xffff) + 1;
 +            fetch_run(ia, count);
-+            return 4 + ((((count << PIXELS_LOG2(ia->dcp_io[IA_PIX_SRC_MODE])) / 8) + 1) / 4); /* CARD */
-+        default:                                                                              /* CARD: 70-73, 7A, 7B, 7E and 7F make the processor hang until
-+                                                                                                 the PC resets it; no software is known to use them */
++            return finished(ia, 4 + ((((count << PIXELS_LOG2(ia->dcp_io[IA_PIX_SRC_MODE])) / 8) + 1) / 4), 5); /* CARD */
++        default:                                                                                               /* CARD: 70-73, 7A, 7B, 7E and 7F make the processor hang until
++                                                                                                                  the PC resets it; no software is known to use them */
 +            ia->drawing_hung  = 1;
 +            ia->local_last[0] = 0; /* CARD: what the PC reads after the reset */
 +            ia->local_last[1] = 0;
 +            break;
 +    }
-+    return drawing_time(ia, count);
++    return drawing_finished(ia, count);
 +}
 +
 +/* 6C-6E: read one source pixel, then move. */
@@ -4332,10 +4396,10 @@ index 1e460c0c6..a49e01215 100644
          vid_svga_core_test.c
 diff --git a/tests/video/vid_ibm_dcp_test.c b/tests/video/vid_ibm_dcp_test.c
 new file mode 100644
-index 000000000..19b164d25
+index 000000000..b41a0f132
 --- /dev/null
 +++ b/tests/video/vid_ibm_dcp_test.c
-@@ -0,0 +1,288 @@
+@@ -0,0 +1,302 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -4523,7 +4587,8 @@ index 000000000..19b164d25
 +        dcp.r[1] = cases[i][1];
 +        dcp.r[2] = cases[i][2];
 +        dcp.r[3] = cases[i][3];
-+        (void) dcp_run(&dcp, 22);
++        while (dcp.pc < 6)
++            (void) dcp_run(&dcp, 1);
 +        if ((dcp.r[5] != cases[i][4]) || (dcp.r[4] != cases[i][5])) {
 +            printf("divide %d: %08x rest %08x\n", i, dcp.r[5], dcp.r[4]);
 +            failures++;
@@ -4572,6 +4637,18 @@ index 000000000..19b164d25
 +        }
 +    }
 +
++    /* CARD: no instruction can be fetched for 3 of every 131 cycles. 13100 cycles
++       have room for 12800 that do nothing. */
++    dcp_reset(&dcp);
++    for (int i = 0; i < 64; i++)
++        code[i] = 0xe7ff;
++    while (dcp.pc < (2 * 12800))
++        (void) dcp_run(&dcp, 1);
++    if ((dcp.clock < 13097) || (dcp.clock > 13103)) {
++        printf("refresh: %u cycles\n", dcp.clock);
++        failures++;
++    }
++
 +    /* CARD: the conditions when a quotient is read at once. r2 is 20805h, r1 and
 +       r3 as listed; then conditions 0, 5 and 6. */
 +    for (int i = 0; i < 4; i++) {
@@ -4588,7 +4665,8 @@ index 000000000..19b164d25
 +        dcp.r[1] = cases[i][0];
 +        dcp.r[2] = 0x20805;
 +        dcp.r[3] = cases[i][1];
-+        (void) dcp_run(&dcp, 2);
++        while (dcp.pc < 4)
++            (void) dcp_run(&dcp, 1);
 +        if (((uint32_t) dcp.overflow != cases[i][2]) || ((uint32_t) dcp.lt != cases[i][3]) || ((uint32_t) dcp.gt != cases[i][4])) {
 +            printf("conditions after a division %d: %d %d %d\n", i, dcp.overflow, dcp.lt, dcp.gt);
 +            failures++;
@@ -4626,7 +4704,7 @@ index 000000000..19b164d25
 +}
 diff --git a/tests/video/vid_ibm_ia_test.c b/tests/video/vid_ibm_ia_test.c
 new file mode 100644
-index 000000000..4ec59349f
+index 000000000..0cfa6a884
 --- /dev/null
 +++ b/tests/video/vid_ibm_ia_test.c
 @@ -0,0 +1,555 @@
@@ -5005,7 +5083,7 @@ index 000000000..4ec59349f
 +{
 +    set_640x480(ia);
 +    /* CARD: 11.665 ms */
-+    CHECK((ia->frame_cycles > 97100) && (ia->frame_cycles < 97300));
++    CHECK((ia->frame_cycles > 97600) && (ia->frame_cycles < 97800));
 +
 +    /* CARD: a black picture, and a palette of a single color */
 +    memset(ia->local, 0, IA_BANK_SIZE);

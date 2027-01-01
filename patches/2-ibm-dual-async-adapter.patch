@@ -1,4 +1,4 @@
-From ca43c3e58d9ddd80c50335c5948a8faf21f88ac0 Mon Sep 17 00:00:00 2001
+From 5e274c4a1c9f8b219235dac32d9f7e5e0f89ac23 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 27 Dec 2026 16:19:08 +0000
 Subject: [PATCH 2/3] serial: IBM Dual Async Adapter/A

@@ -114,6 +114,8 @@ typedef struct dcp_t {
     uint32_t   upper;      /* upper half of the last longword loaded */
     uint32_t   shifted;    /* the operand of the last shift */
     uint32_t   clock;      /* cycles executed, free-running */
+    uint32_t   last_word;  /* when the last instruction word was begun */
+    uint32_t   next_pc;    /* and the address after it */
     uint32_t   store_done; /* when the last store to memory is finished */
     dcp_stop_t stop;
     dcp_bus_t  bus;
@@ -125,5 +127,7 @@ extern void dcp_attention(dcp_t *dcp);
 extern void dcp_host_busy(dcp_t *dcp, int busy);
 /* Execute for about count cycles and return the number used. */
 extern int dcp_run(dcp_t *dcp, int count);
+/* When something ends that begins at cycle and needs the memory count times. */
+extern uint32_t dcp_memory_done(uint32_t cycle, uint32_t count);
 
 #endif /*VIDEO_IBM_DCP_H*/

@@ -427,25 +427,36 @@ fetch_run(ia_host_t *ia, uint32_t count)
     ia->dcp_io[IA_PIX_SRC] = end;
 }
 
-/* How long the drawing unit is busy, in processor cycles. It moves 32 bits of
-   pixels per cycle, and a command takes 3 more. If the old pixels are needed,
-   because a pixel covers only a part of its byte, or for a mix or a compare, it
-   has to read them first. CARD: 99 timed programs, most of them drawing
-   runs of 1 to 256 pixels, take as long as on the card, within 2.5%. */
+/* When the drawing unit has finished a command that takes so many cycles, if the
+   memory is not used in the first ones. */
 static uint32_t
-drawing_time(const ia_host_t *ia, uint32_t count)
+finished(const ia_host_t *ia, uint32_t cycles, uint32_t first)
 {
-    const uint32_t bits  = count << PIXELS_LOG2(ia->dcp_io[IA_PIX_DST_MODE]);
-    const uint32_t words = ((bits / 8) + 1) / 4;
-
-    if ((ia->dcp_io[IA_PIX_FG_MIX] != IA_MIX_REPLACE) || (ia->dcp_io[IA_PIX_COMPARE_FN] != 0))
-        return 5 + (words ? ((words * 5 - 1) / 2) : 0);
-    return ((bits < 8) ? 5 : 3) + words;
+    if (cycles <= first)
+        return ia->dcp.clock + cycles;
+    return dcp_memory_done(ia->dcp.clock + first, cycles - first);
 }
 
-/* A write to local I/O location reg, 60h or above. Returns the cycles until the
-   drawing unit is free again. */
-int
+/* When the drawing unit has drawn count pixels. It moves 32 bits of pixels per
+   cycle, and a command takes 3 more. If the old pixels are needed, because a pixel
+   covers only a part of its byte, or for a mix or a compare, it has to read them
+   first. CARD: 99 timed programs, most of them drawing runs of 1 to 256 pixels,
+   take as long as on the card, within 1%, nearly all within 0.2%. */
+static uint32_t
+drawing_finished(const ia_host_t *ia, uint32_t count)
+{
+    const uint32_t bits   = count << PIXELS_LOG2(ia->dcp_io[IA_PIX_DST_MODE]);
+    const uint32_t words  = ((bits / 8) + 1) / 4;
+    uint32_t       cycles = ((bits < 8) ? 5 : 3) + words;
+
+    if ((ia->dcp_io[IA_PIX_FG_MIX] != IA_MIX_REPLACE) || (ia->dcp_io[IA_PIX_COMPARE_FN] != 0))
+        cycles = 5 + (words ? ((words * 5 - 1) / 2) : 0);
+    return finished(ia, cycles, 4);
+}
+
+/* A write to local I/O location reg, 60h or above. Returns the cycle from which on
+   the drawing unit is free again. */
+uint32_t
 ia_pixel_command(ia_host_t *ia, uint8_t reg, uint32_t val)
 {
     const uint32_t dst_mode = ia->dcp_io[IA_PIX_DST_MODE];
@@ -533,15 +544,15 @@ ia_pixel_command(ia_host_t *ia, uint8_t reg, uint32_t val)
         case 0x7d: /* fetch val + 1 source pixels */
             count = (val & 0xffff) + 1;
             fetch_run(ia, count);
-            return 4 + ((((count << PIXELS_LOG2(ia->dcp_io[IA_PIX_SRC_MODE])) / 8) + 1) / 4); /* CARD */
-        default:                                                                              /* CARD: 70-73, 7A, 7B, 7E and 7F make the processor hang until
-                                                                                                 the PC resets it; no software is known to use them */
+            return finished(ia, 4 + ((((count << PIXELS_LOG2(ia->dcp_io[IA_PIX_SRC_MODE])) / 8) + 1) / 4), 5); /* CARD */
+        default:                                                                                               /* CARD: 70-73, 7A, 7B, 7E and 7F make the processor hang until
+                                                                                                                  the PC resets it; no software is known to use them */
             ia->drawing_hung  = 1;
             ia->local_last[0] = 0; /* CARD: what the PC reads after the reset */
             ia->local_last[1] = 0;
             break;
     }
-    return drawing_time(ia, count);
+    return drawing_finished(ia, count);
 }
 
 /* 6C-6E: read one source pixel, then move. */

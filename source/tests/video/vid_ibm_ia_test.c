@@ -373,7 +373,7 @@ test_display(ia_host_t *ia)
 {
     set_640x480(ia);
     /* CARD: 11.665 ms */
-    CHECK((ia->frame_cycles > 97100) && (ia->frame_cycles < 97300));
+    CHECK((ia->frame_cycles > 97600) && (ia->frame_cycles < 97800));
 
     /* CARD: a black picture, and a palette of a single color */
     memset(ia->local, 0, IA_BANK_SIZE);

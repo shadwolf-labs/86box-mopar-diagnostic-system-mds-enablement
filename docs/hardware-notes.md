@@ -45,7 +45,7 @@ ardent-tool.com/video/Image.html (photos and part list).
 | Instruction and memory timing | within 3%; long drawing commands within 10%, the shortest 35% slow |
 
 | Memory window, every setting of mode bits 2 to 6 | 135 of 135 (earlier version; not repeated) |
-| Speed of 99 small programs | 97 within 2%, the other two 2% and a little more |
+| Speed of 99 small programs | all within 0.8%, 89 within 0.25% |
 | Monitor comparison (palette chip register 6) | 27 of 27 colors |
 
 The differences:
@@ -196,8 +196,7 @@ registers that do not exist.
   chosen from these measurements, and the self-test runs to its end and leaves the
   memory cleared, as on the real card. The PC is still faster than the real one in
   some of them, because the waiting of its instruction fetches cannot be copied
-  exactly from within the card. The speeds of the card's own processor agree within
-  2%.
+  exactly from within the card.
 - Bit 7 of three registers of the GPIB card (0E30h, 0E32h, 0E34h) reads 0 for the
   first six or seven reads after a pause, then 1. This looks like a line that nothing
   drives, and is not emulated.
@@ -229,7 +228,9 @@ both, one bit per step and two steps per cycle; `vid_ibm_dcp.c` does the same st
 
 This gives the same result in 5,472 of the 5,515 cases in which the card gave the same
 answer twice. In the other 245 the card's two answers differ, and in 242 of them one is
-the emulated one. They are probably shifted by a pause, such as memory refresh.
+the emulated one: the card pauses for memory refresh, and where that falls is chance
+(next section). With that in the emulator, 94.5% of its answers are those of one run of
+the card. Two runs of the card agree in 95.7%.
 
 | Second one starts | Same as the real card |
 |---|---|
@@ -244,8 +245,8 @@ the emulated one. They are probably shifted by a pause, such as memory refresh.
 - The drawing (20 of 20) and the checksum (8 of 8) now agree: they were bad readings.
 - Conditions 5 and 6 after a load: three of the six came back, each equally often in
   every run of 8,000, for example 182 times. An instruction in between can make it
-  disappear or happen more often. So a fixed rhythm is behind it, probably memory
-  refresh, and not chance. Three did not come back. Not emulated.
+  disappear or happen more often. In the next test they came back every 13th, 31st, 33rd
+  or 53rd time. So memory refresh is behind it. Not emulated.
 - The random series differ in the same way as before. One is right since overlapping
   operations are. One contains an exchange of a register with itself. One is not
   explained.
@@ -263,6 +264,31 @@ two, never changing within one.
 **The watch on the PC's memory** compares only bits 0 to 15 of the address and sees every
 access of the PC, not only those to the card. Not emulated; no software is known to use
 it for memory.
+
+### Memory refresh and the clock
+
+`hardware-test/sixteenth-test`, also of 31 December 2026, and the speed of the 99
+programs of the earlier tests.
+
+- **Every 131 cycles the memory cannot be used for 3.** The rhythm is fixed: it did not
+  slip in 4,096 probes, and the PC reading a register does not disturb it. It was the
+  same in all display modes tried, with small delays that come on top.
+- It stops the fetching of instruction words. A word is fetched during the first cycle
+  of the word before, or after a jump during the last cycle of the jump, so a
+  slow instruction can hide the pause.
+- It also holds up the last cycle of a load or a store, and drawing, except for the
+  first 4 cycles of a command (5 if it fetches source pixels).
+- A store, or reading a product or quotient, costs one more cycle if the pause begins in
+  one certain cycle.
+- **The processor runs at 8.375 MHz**, not at 8.33 as the 120 ns in the article suggest.
+  The 131 cycles are then 15.64 microseconds, a usual refresh interval.
+
+With these rules the emulator gives all 49,152 probes of 96 patterns, and the 99
+programs take as long as on the card within 0.8%.
+
+Still open: rows of several loads or reads of a port are sometimes a cycle or two off.
+In the emulator the rhythm starts again whenever the processor is reset; on the card it
+goes on.
 
 ### The palette of the real VGA
 

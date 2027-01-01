@@ -52,9 +52,9 @@ enum {
 /* The mix that puts the source in place of the destination. */
 #define IA_MIX_REPLACE 5
 
-/* A write to local I/O location reg (60h or above). Returns the processor
-   cycles until the drawing unit can take the next one. */
-extern int ia_pixel_command(ia_host_t *ia, uint8_t reg, uint32_t val);
+/* A write to local I/O location reg (60h or above). Returns the processor cycle
+   from which on the drawing unit can take the next one. */
+extern uint32_t ia_pixel_command(ia_host_t *ia, uint8_t reg, uint32_t val);
 /* A read of local I/O location 6Ch to 6Eh. */
 extern uint32_t ia_pixel_read(ia_host_t *ia, uint8_t reg);
 /* One step of a line drawn by the processor's line instruction. */

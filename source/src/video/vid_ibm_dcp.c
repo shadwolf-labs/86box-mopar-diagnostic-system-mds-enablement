@@ -65,13 +65,55 @@ sext(uint32_t val, int bits)
     return (val ^ sign) - sign;
 }
 
+/* CARD: every 131 cycles (15.6 microseconds) neither the instruction RAM nor the
+   data memory can be used for 3 cycles, surely because they are refreshed then.
+   49,152 measurements agree with this rhythm. Where in it a program starts is
+   chance. */
+#define REFRESH_PERIOD 131
+#define REFRESH_CYCLES 3
+
+/* The first cycle from this one on in which memory can be used. */
+static uint32_t
+after_refresh(uint32_t cycle)
+{
+    const uint32_t phase = cycle % REFRESH_PERIOD;
+
+    return (phase < REFRESH_CYCLES) ? (cycle + REFRESH_CYCLES - phase) : cycle;
+}
+
+/* CARD: a store, or reading a product or quotient, costs one more cycle if a refresh
+   begins in just this one. */
+static void
+refresh_collision(dcp_t *dcp, uint32_t cycle)
+{
+    if ((cycle % REFRESH_PERIOD) == 0)
+        dcp->clock++;
+}
+
+/* The end of something that needs the memory in each of so many cycles. */
+uint32_t
+dcp_memory_done(uint32_t cycle, uint32_t count)
+{
+    while (count-- > 0)
+        cycle = after_refresh(cycle) + 1;
+    return cycle;
+}
+
+/* DCP: one cycle per instruction word. Each is fetched during the first cycle of
+   the word before, or after a jump during the last cycle of the jump. So a refresh
+   is hidden if the word before takes long enough. */
 static uint16_t
 fetch(dcp_t *dcp)
 {
-    const uint16_t val = dcp->bus.fetch(dcp->bus.priv, dcp->pc);
+    const uint16_t val   = dcp->bus.fetch(dcp->bus.priv, dcp->pc);
+    const uint32_t ready = after_refresh((dcp->pc == dcp->next_pc) ? dcp->last_word : (dcp->clock - 1)) + 1;
 
+    if ((int32_t) (ready - dcp->clock) > 0)
+        dcp->clock = ready;
+    dcp->last_word = dcp->clock;
+    dcp->clock++;
     dcp->pc += 2;
-    dcp->clock++; /* DCP: one cycle per instruction word */
+    dcp->next_pc = dcp->pc;
     return val;
 }
 
@@ -206,12 +248,16 @@ static void unit_finish(dcp_t *dcp);
 static uint32_t
 io_read(dcp_t *dcp, uint8_t reg)
 {
+    uint32_t begun;
+
     switch (reg) {
         case DCP_IO_FLAGS:
             return dcp->flags;
         case DCP_IO_RH: /* CARD: waits until the result is there */
         case DCP_IO_RL:
+            begun = dcp->clock - 1;
             unit_finish(dcp);
+            refresh_collision(dcp, begun);
             return (reg == DCP_IO_RH) ? (uint32_t) dcp->unit.high : dcp->unit.low;
         case DCP_IO_LOOP:
             return dcp->loop;
@@ -565,14 +611,15 @@ unit_run(dcp_t *dcp)
     }
 }
 
-/* Reading or writing the result waits for the end. */
+/* Reading or writing the result waits for the end, but not for the last cycle. */
 static void
 unit_finish(dcp_t *dcp)
 {
-    dcp_unit_t *unit = &dcp->unit;
+    dcp_unit_t    *unit = &dcp->unit;
+    const uint32_t last = unit->duration - 1;
 
-    if ((dcp->clock - unit->start) < unit->duration)
-        dcp->clock = unit->start + unit->duration;
+    if ((unit->duration != 0) && ((dcp->clock - unit->start) < last))
+        dcp->clock = unit->start + last;
     unit_run(dcp);
 }
 
@@ -830,7 +877,8 @@ load(dcp_t *dcp, uint32_t addr, int size)
     uint32_t val;
 
     wait_for_store(dcp);
-    dcp->clock += (size == 4) ? 2 : 1; /* CARD: 3 cycles, or 2 up to a halfword */
+    /* CARD: 3 cycles, or 2 up to a halfword. Only the last one needs the memory. */
+    dcp->clock = dcp_memory_done(dcp->clock + ((size == 4) ? 1 : 0), 1);
 
     if ((size == 4) && (addr & 2))
         return (dcp->upper << 16) | dcp->bus.read(dcp->bus.priv, addr & ~1u, 2);
@@ -845,7 +893,8 @@ store(dcp_t *dcp, uint32_t addr, uint32_t val, int size)
     /* CARD: the processor goes on during a store, but the next access to memory
        has to wait for it. */
     wait_for_store(dcp);
-    dcp->store_done = dcp->clock + ((size == 4) ? 3 : 2);
+    refresh_collision(dcp, dcp->clock + 1);
+    dcp->store_done = dcp_memory_done(dcp->clock + ((size == 4) ? 2 : 1), 1);
     upper_stored(dcp, addr, val, size);
 
     if (size == 1)

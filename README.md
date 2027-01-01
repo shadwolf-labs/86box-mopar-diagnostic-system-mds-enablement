@@ -120,10 +120,11 @@ answers compared:
 | - drawing commands, mixes and pixel sizes | 485 of 485 |
 | - multiply and divide | 216 of 216 |
 | - single processor instructions | 1,926 of 1,952 |
-| - speed of 99 small programs | 97 within 2% |
+| - speed of 99 small programs | all within 0.8%, 89 within 0.25% |
+| - pauses for memory refresh, 96 patterns of 512 probes, each started at the right point (31 December 2026) | 49,152 of 49,152 |
 | - conditions 8 to 12 and 14, after many instructions (29 December 2026) | 2,016 of 2,016 |
 | - drawing with 1-bit pixels (29 and 30 December 2026) | 496 of 496 |
-| - multiplications and divisions that overlap (31 December 2026) | 11,186 of 11,520 |
+| - multiplications and divisions that overlap (31 December 2026) | 94.5%; the card agrees with itself in 95.7% |
 | - what IBM's DOS driver 2.10 does to the ports as it starts (31 December 2026) | 912 of 912 |
 | **MC-GPIB** | |
 | - earlier tests, all answers | 3,229 of 3,248 |
@@ -134,12 +135,12 @@ answers compared:
 The cases left in the largest display card test were repeated on 31 December, most of
 them many times. Two, a drawing and a checksum, were bad readings: every repetition
 agrees with the emulator. In six a condition is sometimes read too late after a load.
-Three of these came back, always equally often, so this follows the card's timing and
-is no defect; the other three did not come back. Of the two random series one is
+They come back at regular intervals, so this follows the card's timing and is no
+defect. Of the two random series one is
 explained.
 
 Another 115 random series are not in the total, because they start a multiplication or
-division while another is running. The emulated card matches 106 of them.
+division while another is running. The emulated card matches 107 of them.
 
 Of the serial card's 41 differences, 16 are small differences in timing and 3 only
 name the slot the card is in. The rest come from 86Box's own serial port, which the
@@ -152,7 +153,7 @@ spots. They do not mean that 99.7% of everything the card can do is right.
 
 The differences are explained in [hardware-notes.md](docs/hardware-notes.md) and
 [how-it-works.md](docs/how-it-works.md). The test programs, with source, are in
-[`hardware-test/`](hardware-test), with the results of the GPIB card and of nine
+[`hardware-test/`](hardware-test), with the results of the GPIB card and of ten
 of the display card tests.
 
 ### What is left

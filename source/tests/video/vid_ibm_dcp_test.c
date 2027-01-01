@@ -185,7 +185,8 @@ main(void)
         dcp.r[1] = cases[i][1];
         dcp.r[2] = cases[i][2];
         dcp.r[3] = cases[i][3];
-        (void) dcp_run(&dcp, 22);
+        while (dcp.pc < 6)
+            (void) dcp_run(&dcp, 1);
         if ((dcp.r[5] != cases[i][4]) || (dcp.r[4] != cases[i][5])) {
             printf("divide %d: %08x rest %08x\n", i, dcp.r[5], dcp.r[4]);
             failures++;
@@ -234,6 +235,18 @@ main(void)
         }
     }
 
+    /* CARD: no instruction can be fetched for 3 of every 131 cycles. 13100 cycles
+       have room for 12800 that do nothing. */
+    dcp_reset(&dcp);
+    for (int i = 0; i < 64; i++)
+        code[i] = 0xe7ff;
+    while (dcp.pc < (2 * 12800))
+        (void) dcp_run(&dcp, 1);
+    if ((dcp.clock < 13097) || (dcp.clock > 13103)) {
+        printf("refresh: %u cycles\n", dcp.clock);
+        failures++;
+    }
+
     /* CARD: the conditions when a quotient is read at once. r2 is 20805h, r1 and
        r3 as listed; then conditions 0, 5 and 6. */
     for (int i = 0; i < 4; i++) {
@@ -250,7 +263,8 @@ main(void)
         dcp.r[1] = cases[i][0];
         dcp.r[2] = 0x20805;
         dcp.r[3] = cases[i][1];
-        (void) dcp_run(&dcp, 2);
+        while (dcp.pc < 4)
+            (void) dcp_run(&dcp, 1);
         if (((uint32_t) dcp.overflow != cases[i][2]) || ((uint32_t) dcp.lt != cases[i][3]) || ((uint32_t) dcp.gt != cases[i][4])) {
             printf("conditions after a division %d: %d %d %d\n", i, dcp.overflow, dcp.lt, dcp.gt);
             failures++;
