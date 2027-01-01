@@ -833,6 +833,7 @@ op_register(dcp_t *dcp, uint16_t op)
         dcp->r[s] = dcp->r[r];
         dcp->r[r] = val;
         set_fixed(dcp);
+        dcp->exchanged = (r == s) ? r : -1;
     } else if ((column != 2) || (row < 5)) /* no flag operations here */
         op_column(dcp, column, row, r, val);
 }
@@ -1103,14 +1104,73 @@ execute(dcp_t *dcp, uint16_t op)
     }
 }
 
+/* Whether an instruction that names register r in bits 0-3 gives it a new value. */
+static int
+writes_register(uint16_t op)
+{
+    /* For 2x0r to 2x7r (see op_immediate) the rows that do, as bits. */
+    static const uint8_t rows[16] = { 0xbf, 0x1f, 0x7f, 0xbf, 0x1f, 0xff, 0x1d, 0xbf };
+
+    const int kind = op >> 12;
+    const int row  = (op >> 10) & 7;
+    const int n    = (op >> 4) & 15;
+
+    if (kind < 2)
+        return row != 6; /* 6 compares */
+    if ((kind >= 6) && (kind <= 8))
+        return ((op >> 11) == 0x0d) || ((op >> 11) == 0x0e); /* the address is stepped */
+    if (kind > 5)
+        return (kind == 9) && !(op & 0x0800); /* read from local I/O */
+
+    switch ((op >> 8) & 3) {
+        case 0:
+            return (kind > 3) || ((rows[n] >> row) & 1);
+        case 1: /* not comparing, multiplying and dividing */
+            return (kind > 3) && (row != 6);
+        case 2: /* not testing a bit, and not the flags */
+            return (row != 1) && (row < 5);
+        default:
+            return row != 6;
+    }
+}
+
+/* CARD: after an exchange of a register with itself the next instruction does not find
+   its value. Where it names the register in bits 4-7 it gets its own first word
+   twice, where in bits 0-3, also for an address, 0. Then the value is there again. No
+   program is known to do this. */
+static void
+execute_after_exchange(dcp_t *dcp, uint16_t op)
+{
+    const int      r     = dcp->exchanged;
+    const uint32_t value = dcp->r[r];
+    const int      kind  = op >> 12;
+    const int      upper = (((op >> 4) & 15) == r) && (((kind >= 4) && (kind <= 8)) || (((kind == 2) || (kind == 3)) && (((op >> 8) & 3) == 1)));
+    const int      lower = ((op & 15) == r) && (kind <= 9);
+
+    dcp->exchanged = -1;
+    if (upper)
+        dcp->r[r] = ((uint32_t) op << 16) | op;
+    else if (lower)
+        dcp->r[r] = 0;
+    execute(dcp, op);
+
+    if ((op >> 8) == 0x58)
+        return; /* another exchange writes both registers */
+    if (upper && (kind >= 6) && (!(op & 0x0100) || (((op >> 8) & 7) == 7)))
+        return; /* loaded */
+    if ((upper || lower) && !(lower && writes_register(op)))
+        dcp->r[r] = value;
+}
+
 void
 dcp_reset(dcp_t *dcp)
 {
     const dcp_bus_t bus = dcp->bus;
 
     memset(dcp, 0, sizeof(dcp_t));
-    dcp->bus   = bus;
-    dcp->flags = DCP_FLAG_READY; /* CARD */
+    dcp->bus       = bus;
+    dcp->flags     = DCP_FLAG_READY; /* CARD */
+    dcp->exchanged = -1;
     set_result(dcp, 0);
 }
 
@@ -1147,7 +1207,10 @@ dcp_run(dcp_t *dcp, int count)
             continue;
         }
 
-        execute(dcp, fetch(dcp));
+        if (dcp->exchanged >= 0)
+            execute_after_exchange(dcp, fetch(dcp));
+        else
+            execute(dcp, fetch(dcp));
         if (dcp->delay && (--dcp->delay == 0))
             dcp->pc = dcp->delay_pc;
 

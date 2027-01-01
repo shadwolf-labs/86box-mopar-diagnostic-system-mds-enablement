@@ -113,6 +113,7 @@ typedef struct dcp_t {
     int        ready;      /* instructions since flag 17 was cleared */
     uint32_t   upper;      /* upper half of the last longword loaded */
     uint32_t   shifted;    /* the operand of the last shift */
+    int        exchanged;  /* register just exchanged with itself, or -1 */
     uint32_t   clock;      /* cycles executed, free-running */
     uint32_t   last_word;  /* when the last instruction word was begun */
     uint32_t   next_pc;    /* and the address after it */

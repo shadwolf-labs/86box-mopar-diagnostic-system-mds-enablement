@@ -15,7 +15,7 @@ the existing ones; nothing 86Box already does is changed.
 > **Where this stands (31 December 2026).** The MDS runs. IBM's own display drivers
 > for DOS, Windows 3.1 and OS/2 1.3 now run too: the palette signal that stopped
 > them was measured on the real card on 29 December and is now understood. The Image
-> Adapter/A gives the same answer as my real card in 3,525 of 3,535 cases of the
+> Adapter/A gives the same answer as my real card in 3,526 of 3,535 cases of the
 > largest test (99.7%).
 >
 > What is still open is small and listed under [what is left](#what-is-left).
@@ -108,10 +108,10 @@ answers compared:
 
 | | Same as the real card |
 |---|---|
-| **Image Adapter/A, largest test (28 December 2026)** | **3,525 of 3,535** |
+| **Image Adapter/A, largest test (28 December 2026)** | **3,526 of 3,535** |
 | - memory window and program memory | 261 of 261 |
 | - calculations, loads, stores and jumps | 2,727 of 2,733 |
-| - long random series of instructions | 163 of 165 |
+| - long random series of instructions | 164 of 165 |
 | - random drawings | 129 of 130 |
 | - palette flags and picture checksums | 245 of 246 |
 | - undocumented instructions (not in the total) | 123 of 123 |
@@ -136,8 +136,7 @@ The cases left in the largest display card test were repeated on 31 December, mo
 them many times. Two, a drawing and a checksum, were bad readings: every repetition
 agrees with the emulator. In six a condition is sometimes read too late after a load.
 They come back at regular intervals, so this follows the card's timing and is no
-defect. Of the two random series one is
-explained.
+defect. One random series is not explained.
 
 Another 115 random series are not in the total, because they start a multiplication or
 division while another is running. The emulated card matches 107 of them.
@@ -159,10 +158,8 @@ of the display card tests.
 ### What is left
 
 1. **Small things that no software is known to use:** one signal of the processor
-   (condition 12), a wrong value that an instruction sees right after another that
-   exchanges a register with itself, a condition that is read late once in a while
-   after a load, the watch on the PC's memory, and a few ports whose use freezes the
-   real computer.
+   (condition 12), a condition that is read late once in a while after a load, the
+   watch on the PC's memory, and a few ports whose use freezes the real computer.
 2. **AIX's colors need a change in 86Box's VGA**, not in the card. See below.
 
 **AIX's colors.** AIX reads its colors back from the VGA and loads them into the card one
@@ -202,7 +199,7 @@ You need to build 86Box yourself; there is no ready-made program here.
 ```
 git clone https://github.com/86Box/86Box
 cd 86Box
-git checkout 4bbe8866b93c824476b58e91ab1c013d1bb15973
+git checkout c2735ffcdba991c843e828ecd0aab0f96a3e3245
 git apply 1-ibm-image-adapter.patch
 git apply 2-ibm-dual-async-adapter.patch
 git apply 3-ni-mc-gpib.patch

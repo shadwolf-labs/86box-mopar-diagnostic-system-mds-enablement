@@ -36,7 +36,7 @@ ardent-tool.com/video/Image.html (photos and part list).
 | Mixes, color compare, other pixel sizes | 244 of 244 |
 | Single processor instructions | 1,926 of 1,952 |
 | Multiply and divide | 216 of 216 |
-| **Test of 28 December 2026** (below) | 3,525 of 3,535 |
+| **Test of 28 December 2026** (below) | 3,526 of 3,535 |
 | Conditions 8 to 12 and 14 after many instructions (29 December 2026) | 2,016 of 2,016 |
 | Drawing with 1-bit pixels, 16 mixes (29 December 2026) | 320 of 320 |
 | The same on random pictures, 11 mixes (30 December 2026) | 176 of 176 |
@@ -81,7 +81,7 @@ What differs:
   with an offset or a 32-bit address, for one of ten values each. There the real
   card gives both or neither of the two, which exclude each other; as each condition
   is read in a run of its own, they seem to change from one run to the next.
-- Two random series; see the last test of 31 December.
+- One random series; not explained.
 - One checksum does not agree with the card's own other checksums, which add up
   (it is linear); the emulated value does. One drawing reads back as if shifted.
   Both are taken to be bad readings.
@@ -248,13 +248,14 @@ the card. Two runs of the card agree in 95.7%.
   disappear or happen more often. In the next test they came back every 13th, 31st, 33rd
   or 53rd time. So memory refresh is behind it. Not emulated.
 - The random series differ in the same way as before. One is right since overlapping
-  operations are. One contains an exchange of a register with itself. One is not
-  explained.
+  operations are, and one since the exchange below is. One is not explained.
 
 **After an exchange of a register with itself** (58rr) the next instruction sees a wrong
 value if it uses r: as the operand in bits 4 to 7 it is the instruction's own word,
 twice; as the one in bits 0 to 3, also as an address, it is 0. The register itself is
-unchanged. Not emulated.
+unchanged. This is in the source: 134 of the 138 programs tried give the same as the real
+card. The other four load from addresses whose contents the test did not record. A jump
+to an address in such a register was not tried. No program is known to do any of this.
 
 **Signals.** Condition 15 follows the vertical sync of the VGA with the polarity of its
 mode: in modes of 350 and 480 lines it is true except during the pulse. This is in the

@@ -1,4 +1,4 @@
-From aa07a04057f60811f97972f160437f5378775b61 Mon Sep 17 00:00:00 2001
+From 7cfd084608591e7d48fca8189f515701ad99e75f Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 27 Dec 2026 16:19:07 +0000
 Subject: [PATCH 1/3] video: IBM PS/2 Image Adapter/A
@@ -10,9 +10,9 @@ the card, which receives the picture of the VGA.
  src/86box.c                          |    1 +
  src/config.c                         |    6 +
  src/include/86box/86box.h            |    1 +
- src/include/86box/vid_ibm_dcp.h      |  133 +++
+ src/include/86box/vid_ibm_dcp.h      |  134 +++
  src/include/86box/vid_ibm_ia.h       |   23 +
- src/include/86box/vid_ibm_ia_host.h  |  242 ++++++
+ src/include/86box/vid_ibm_ia_host.h  |  242 +++++
  src/include/86box/vid_ibm_ia_pixel.h |   63 ++
  src/include/86box/video.h            |    3 +
  src/qt/qt_settingsdisplay.cpp        |   24 +
@@ -20,15 +20,15 @@ the card, which receives the picture of the VGA.
  src/qt/qt_settingsdisplay.ui         |   16 +
  src/qt/qt_vmmanager_system.cpp       |    2 +
  src/video/CMakeLists.txt             |    6 +
- src/video/vid_ibm_dcp.c              | 1162 ++++++++++++++++++++++++++
- src/video/vid_ibm_ia.c               |  672 +++++++++++++++
- src/video/vid_ibm_ia_host.c          | 1150 +++++++++++++++++++++++++
- src/video/vid_ibm_ia_pixel.c         |  567 +++++++++++++
+ src/video/vid_ibm_dcp.c              | 1225 ++++++++++++++++++++++++++
+ src/video/vid_ibm_ia.c               |  672 ++++++++++++++
+ src/video/vid_ibm_ia_host.c          | 1150 ++++++++++++++++++++++++
+ src/video/vid_ibm_ia_pixel.c         |  567 ++++++++++++
  src/video/vid_table.c                |    3 +
  tests/video/CMakeLists.txt           |   21 +
- tests/video/vid_ibm_dcp_test.c       |  302 +++++++
+ tests/video/vid_ibm_dcp_test.c       |  330 +++++++
  tests/video/vid_ibm_ia_test.c        |  555 ++++++++++++
- 21 files changed, 4956 insertions(+)
+ 21 files changed, 5048 insertions(+)
  create mode 100644 src/include/86box/vid_ibm_dcp.h
  create mode 100644 src/include/86box/vid_ibm_ia.h
  create mode 100644 src/include/86box/vid_ibm_ia_host.h
@@ -90,10 +90,10 @@ index 0bff5f8c7..64def3c65 100644
  extern uint32_t isa_mem_size;               /* (C) memory size (ISA Memory Cards) */
 diff --git a/src/include/86box/vid_ibm_dcp.h b/src/include/86box/vid_ibm_dcp.h
 new file mode 100644
-index 000000000..afa3c122a
+index 000000000..94bc870af
 --- /dev/null
 +++ b/src/include/86box/vid_ibm_dcp.h
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,134 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -209,6 +209,7 @@ index 000000000..afa3c122a
 +    int        ready;      /* instructions since flag 17 was cleared */
 +    uint32_t   upper;      /* upper half of the last longword loaded */
 +    uint32_t   shifted;    /* the operand of the last shift */
++    int        exchanged;  /* register just exchanged with itself, or -1 */
 +    uint32_t   clock;      /* cycles executed, free-running */
 +    uint32_t   last_word;  /* when the last instruction word was begun */
 +    uint32_t   next_pc;    /* and the address after it */
@@ -775,10 +776,10 @@ index f77414336..0309c6cd3 100644
      vid_xga.c
 diff --git a/src/video/vid_ibm_dcp.c b/src/video/vid_ibm_dcp.c
 new file mode 100644
-index 000000000..44234531c
+index 000000000..1d5ac76fd
 --- /dev/null
 +++ b/src/video/vid_ibm_dcp.c
-@@ -0,0 +1,1162 @@
+@@ -0,0 +1,1225 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -1614,6 +1615,7 @@ index 000000000..44234531c
 +        dcp->r[s] = dcp->r[r];
 +        dcp->r[r] = val;
 +        set_fixed(dcp);
++        dcp->exchanged = (r == s) ? r : -1;
 +    } else if ((column != 2) || (row < 5)) /* no flag operations here */
 +        op_column(dcp, column, row, r, val);
 +}
@@ -1884,14 +1886,73 @@ index 000000000..44234531c
 +    }
 +}
 +
++/* Whether an instruction that names register r in bits 0-3 gives it a new value. */
++static int
++writes_register(uint16_t op)
++{
++    /* For 2x0r to 2x7r (see op_immediate) the rows that do, as bits. */
++    static const uint8_t rows[16] = { 0xbf, 0x1f, 0x7f, 0xbf, 0x1f, 0xff, 0x1d, 0xbf };
++
++    const int kind = op >> 12;
++    const int row  = (op >> 10) & 7;
++    const int n    = (op >> 4) & 15;
++
++    if (kind < 2)
++        return row != 6; /* 6 compares */
++    if ((kind >= 6) && (kind <= 8))
++        return ((op >> 11) == 0x0d) || ((op >> 11) == 0x0e); /* the address is stepped */
++    if (kind > 5)
++        return (kind == 9) && !(op & 0x0800); /* read from local I/O */
++
++    switch ((op >> 8) & 3) {
++        case 0:
++            return (kind > 3) || ((rows[n] >> row) & 1);
++        case 1: /* not comparing, multiplying and dividing */
++            return (kind > 3) && (row != 6);
++        case 2: /* not testing a bit, and not the flags */
++            return (row != 1) && (row < 5);
++        default:
++            return row != 6;
++    }
++}
++
++/* CARD: after an exchange of a register with itself the next instruction does not find
++   its value. Where it names the register in bits 4-7 it gets its own first word
++   twice, where in bits 0-3, also for an address, 0. Then the value is there again. No
++   program is known to do this. */
++static void
++execute_after_exchange(dcp_t *dcp, uint16_t op)
++{
++    const int      r     = dcp->exchanged;
++    const uint32_t value = dcp->r[r];
++    const int      kind  = op >> 12;
++    const int      upper = (((op >> 4) & 15) == r) && (((kind >= 4) && (kind <= 8)) || (((kind == 2) || (kind == 3)) && (((op >> 8) & 3) == 1)));
++    const int      lower = ((op & 15) == r) && (kind <= 9);
++
++    dcp->exchanged = -1;
++    if (upper)
++        dcp->r[r] = ((uint32_t) op << 16) | op;
++    else if (lower)
++        dcp->r[r] = 0;
++    execute(dcp, op);
++
++    if ((op >> 8) == 0x58)
++        return; /* another exchange writes both registers */
++    if (upper && (kind >= 6) && (!(op & 0x0100) || (((op >> 8) & 7) == 7)))
++        return; /* loaded */
++    if ((upper || lower) && !(lower && writes_register(op)))
++        dcp->r[r] = value;
++}
++
 +void
 +dcp_reset(dcp_t *dcp)
 +{
 +    const dcp_bus_t bus = dcp->bus;
 +
 +    memset(dcp, 0, sizeof(dcp_t));
-+    dcp->bus   = bus;
-+    dcp->flags = DCP_FLAG_READY; /* CARD */
++    dcp->bus       = bus;
++    dcp->flags     = DCP_FLAG_READY; /* CARD */
++    dcp->exchanged = -1;
 +    set_result(dcp, 0);
 +}
 +
@@ -1928,7 +1989,10 @@ index 000000000..44234531c
 +            continue;
 +        }
 +
-+        execute(dcp, fetch(dcp));
++        if (dcp->exchanged >= 0)
++            execute_after_exchange(dcp, fetch(dcp));
++        else
++            execute(dcp, fetch(dcp));
 +        if (dcp->delay && (--dcp->delay == 0))
 +            dcp->pc = dcp->delay_pc;
 +
@@ -4396,10 +4460,10 @@ index 1e460c0c6..a49e01215 100644
          vid_svga_core_test.c
 diff --git a/tests/video/vid_ibm_dcp_test.c b/tests/video/vid_ibm_dcp_test.c
 new file mode 100644
-index 000000000..b41a0f132
+index 000000000..d6ba71ea6
 --- /dev/null
 +++ b/tests/video/vid_ibm_dcp_test.c
-@@ -0,0 +1,302 @@
+@@ -0,0 +1,330 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -4688,6 +4752,34 @@ index 000000000..b41a0f132
 +                failures++;
 +            }
 +        }
++
++    /* CARD: what the instruction after "exchange r1, r1" finds in r1. */
++    static const struct {
++        uint16_t op;
++        uint32_t r1;
++        uint32_t r2;
++    } exchanged[] = {
++        { 0x4112, 0x00001234, 0x41124123 }, /* r2 += r1: its own word twice */
++        { 0x4121, 0x00000011, 0x00000011 }, /* r1 += r2: 0 */
++        { 0x5112, 0x00001234, 0x51125112 }, /* r2 = r1 */
++        { 0x5812, 0x00000011, 0x58125812 }, /* exchange with r2: both */
++        { 0x5800, 0x00001234, 0x00000011 }  /* not named: not changed */
++    };
++
++    for (size_t i = 0; i < sizeof(exchanged) / sizeof(exchanged[0]); i++) {
++        dcp_reset(&dcp);
++        code[0]  = 0x5811;
++        code[1]  = exchanged[i].op;
++        code[2]  = 0x5113; /* r3 = r1: one instruction later the value is there */
++        dcp.r[1] = 0x1234;
++        dcp.r[2] = 0x11;
++        while (dcp.pc < 6)
++            (void) dcp_run(&dcp, 1);
++        if ((dcp.r[1] != exchanged[i].r1) || (dcp.r[2] != exchanged[i].r2) || (dcp.r[3] != exchanged[i].r1)) {
++            printf("after an exchange with itself, %04x: %08x %08x %08x\n", exchanged[i].op, dcp.r[1], dcp.r[2], dcp.r[3]);
++            failures++;
++        }
++    }
 +
 +    /* A loop with delay as the instruction that is delayed; every opcode must
 +       leave the interpreter in order, whatever it does to the program. */

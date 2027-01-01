@@ -287,6 +287,34 @@ main(void)
             }
         }
 
+    /* CARD: what the instruction after "exchange r1, r1" finds in r1. */
+    static const struct {
+        uint16_t op;
+        uint32_t r1;
+        uint32_t r2;
+    } exchanged[] = {
+        { 0x4112, 0x00001234, 0x41124123 }, /* r2 += r1: its own word twice */
+        { 0x4121, 0x00000011, 0x00000011 }, /* r1 += r2: 0 */
+        { 0x5112, 0x00001234, 0x51125112 }, /* r2 = r1 */
+        { 0x5812, 0x00000011, 0x58125812 }, /* exchange with r2: both */
+        { 0x5800, 0x00001234, 0x00000011 }  /* not named: not changed */
+    };
+
+    for (size_t i = 0; i < sizeof(exchanged) / sizeof(exchanged[0]); i++) {
+        dcp_reset(&dcp);
+        code[0]  = 0x5811;
+        code[1]  = exchanged[i].op;
+        code[2]  = 0x5113; /* r3 = r1: one instruction later the value is there */
+        dcp.r[1] = 0x1234;
+        dcp.r[2] = 0x11;
+        while (dcp.pc < 6)
+            (void) dcp_run(&dcp, 1);
+        if ((dcp.r[1] != exchanged[i].r1) || (dcp.r[2] != exchanged[i].r2) || (dcp.r[3] != exchanged[i].r1)) {
+            printf("after an exchange with itself, %04x: %08x %08x %08x\n", exchanged[i].op, dcp.r[1], dcp.r[2], dcp.r[3]);
+            failures++;
+        }
+    }
+
     /* A loop with delay as the instruction that is delayed; every opcode must
        leave the interpreter in order, whatever it does to the program. */
     for (uint32_t op = 0; op < 0x10000; op++) {
