@@ -72,16 +72,31 @@ typedef struct dcp_bus_t {
     void *priv;
 } dcp_bus_t;
 
+/* The unit that multiplies and divides; see vid_ibm_dcp.c. */
+typedef struct dcp_unit_t {
+    uint64_t high;              /* RH; while dividing 33 bits */
+    uint32_t low;               /* RL */
+    uint32_t d;                 /* the divisor, or the factor that is added */
+    uint32_t other;             /* the second half of the last dividend */
+    uint32_t start;             /* when the operation began */
+    uint32_t duration;          /* in cycles */
+    int      delay;             /* steps lost at the start */
+    int      step;              /* steps done */
+    int      multiplies;        /* shifts right; set by the operation that began */
+    int      kind;              /* row of the opcode, of the one started last */
+    int      old_kind;          /* the same, one step late */
+    int      dividend_negative; /* and signed */
+    int      negative;          /* sign of "high", one step late */
+    uint32_t bits;              /* the last bits of the multiplier or quotient */
+} dcp_unit_t;
+
 typedef struct dcp_t {
     uint32_t   r[16];
     uint32_t   flags;
-    uint32_t   rh;
-    uint32_t   rl;
+    dcp_unit_t unit; /* multiplies and divides; its result is RH and RL */
     uint32_t   loop;
     int        unit_lt;       /* the signs of its operands differ */
     int        unit_overflow; /* the quotient does not fit */
-    uint32_t   unit_start;    /* when the last multiplication or division began */
-    uint32_t   unit_cycles;   /* and how long it takes */
     uint32_t   delay_pc;      /* where a loop with delay (A0) goes on */
     int        delay;         /* after so many instructions */
     uint32_t   pc;            /* byte address */

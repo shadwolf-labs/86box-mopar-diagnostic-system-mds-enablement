@@ -200,6 +200,8 @@ leading_zeros(uint32_t val)
     return n;
 }
 
+static void unit_finish(dcp_t *dcp);
+
 /* Local I/O: a few locations belong to the processor, the rest to the card. */
 static uint32_t
 io_read(dcp_t *dcp, uint8_t reg)
@@ -209,9 +211,8 @@ io_read(dcp_t *dcp, uint8_t reg)
             return dcp->flags;
         case DCP_IO_RH: /* CARD: waits until the result is there */
         case DCP_IO_RL:
-            if ((dcp->clock - dcp->unit_start) < dcp->unit_cycles)
-                dcp->clock = dcp->unit_start + dcp->unit_cycles;
-            return (reg == DCP_IO_RH) ? dcp->rh : dcp->rl;
+            unit_finish(dcp);
+            return (reg == DCP_IO_RH) ? (uint32_t) dcp->unit.high : dcp->unit.low;
         case DCP_IO_LOOP:
             return dcp->loop;
         case DCP_IO_SCAN:
@@ -229,10 +230,12 @@ io_write(dcp_t *dcp, uint8_t reg, uint32_t val)
             dcp->flags = val & DCP_FLAGS;
             break;
         case DCP_IO_RH:
-            dcp->rh = val;
+            unit_finish(dcp);
+            dcp->unit.high = val;
             break;
         case DCP_IO_RL:
-            dcp->rl = val;
+            unit_finish(dcp);
+            dcp->unit.low = val;
             break;
         case DCP_IO_LOOP: /* 16 bits: the program reads back FFFFh for -1 */
             dcp->loop = val & 0xffff;
@@ -415,130 +418,237 @@ op_shift(dcp_t *dcp, int row, int r, uint32_t n)
     dcp->carry = carry;
 }
 
-/* The divider: hi and lo are the 64-bit dividend, d the divisor; the quotient
-   goes to RL and the remainder to RH. It works bit by bit without restoring,
-   on 33 bits. That only shows if the quotient does not fit into 32 bits;
-   what is left then matches CARD for all values tried. */
-static void
-divide(dcp_t *dcp, uint32_t hi, uint32_t lo, uint32_t d)
+/* THE MULTIPLY AND DIVIDE UNIT
+
+   One unit does both, one bit per step and two steps per cycle, while the
+   processor goes on with other instructions. CARD: this model was worked out from
+   11,520 measurements of operations that overlap, and explains them.
+
+   Every step shifts "high" and "low", and adds the operand d or subtracts it or
+   does neither:
+
+   - To multiply, both shift right. Unsigned, d is added if the bit of the
+     multiplier that leaves "low" is 1. Signed, this is Booth's method: d is
+     subtracted where a row of ones begins and added after its end.
+   - To divide, both shift left. d is subtracted while the remainder is positive
+     and added while it is negative. The quotient enters at the right of "low". One
+     more step at the end may correct the remainder.
+
+   An operation that is started while another is running does not get its operands
+   and does not start anew. But it changes the kind of operation, and so how the
+   steps that are left choose between adding and subtracting. That choice follows
+   one step late. No program is known to do this on purpose. */
+enum {
+    UNIT_UNSIGNED = 1,
+    UNIT_LONG     = 2, /* divides 64 bits by 32 */
+    UNIT_MULTIPLY = 4
+};
+
+/* Whether a step subtracts. Bits 0 and 1 of "bits" are the last ones of the
+   multiplier or quotient; negative is the sign of the remainder. */
+static int
+unit_subtracts(const dcp_unit_t *unit, int negative)
 {
-    const uint64_t mask = 0x1ffffffffULL;
-    const uint64_t sign = 0x100000000ULL;
-    uint64_t       rem  = ((uint64_t) hi - d) & mask;
+    const int begins = (unit->bits & 1) && !(unit->bits & 2);
 
-    for (int i = 0; i < 32; i++) {
-        const int negative = !!(rem & sign);
-
-        rem = ((rem << 1) | (lo >> 31)) & mask;
-        rem = (negative ? (rem + d) : (rem - d)) & mask;
-        lo  = (lo << 1) | !(rem & sign);
-    }
-    if (rem & sign)
-        rem += d;
-    dcp->rl = lo;
-    dcp->rh = (uint32_t) rem;
+    if (unit->old_kind & UNIT_MULTIPLY)
+        return (unit->old_kind & UNIT_UNSIGNED) ? 0 : begins;
+    if (unit->old_kind & UNIT_UNSIGNED)
+        return !negative;
+    return negative == (int) (unit->d >> 31);
 }
 
-/* The same with signs: the absolute values are divided and the signs put on
-   afterwards, so the quotient is rounded towards 0 and the remainder has the sign
-   of the dividend. CARD: this one works on 32 bits only, and corrects the
-   remainder at the end if another step brings it past 0. Again it only shows if
-   the quotient does not fit. */
 static void
-divide_signed(dcp_t *dcp, uint32_t hi, uint32_t lo, uint32_t d)
+unit_multiply_step(dcp_unit_t *unit)
 {
-    const int negative = hi >> 31;
-    const int unequal  = negative ^ (d >> 31);
-    uint64_t  dividend = ((uint64_t) hi << 32) | lo;
-    uint32_t  rem;
+    const int      bit      = unit->low & 1;
+    const int      before   = unit->bits & 1;
+    const uint32_t high     = (uint32_t) unit->high;
+    const int      negative = (unit->old_kind & UNIT_UNSIGNED) ? 0 : unit->negative;
+    uint64_t       sum      = high;
+    int            top;
 
-    if (negative)
-        dividend = 0 - dividend;
-    if (d >> 31)
+    unit->bits     = (unit->bits << 1) | bit;
+    unit->negative = high >> 31;
+    if (unit->kind & UNIT_UNSIGNED) {
+        if (bit)
+            sum += unit_subtracts(unit, negative) ? ((uint64_t) ~unit->d + 1) : unit->d;
+        top = (sum >> 32) & 1;
+    } else if (bit != before) {
+        sum += unit_subtracts(unit, negative) ? ((uint64_t) ~unit->d + 1) : unit->d;
+        /* The sign that the sum must have; it is not taken from the sum. */
+        top = (unit->d != 0) && ((int) (unit->d >> 31) != bit);
+    } else
+        top = high >> 31;
+
+    unit->low  = (unit->low >> 1) | ((uint32_t) sum << 31);
+    unit->high = ((uint32_t) sum >> 1) | ((uint32_t) top << 31);
+}
+
+/* The remainder has 33 bits. Signed division looks only at 32 of them. */
+static int
+unit_negative(const dcp_unit_t *unit, int kind)
+{
+    return (unit->high >> ((kind & UNIT_UNSIGNED) ? 32 : 31)) & 1;
+}
+
+static void
+unit_add_or_subtract(dcp_unit_t *unit, int negative)
+{
+    uint64_t d = unit->d;
+
+    if (!(unit->kind & UNIT_UNSIGNED) && (d >> 31))
+        d |= 0x100000000ULL;
+    if (unit_subtracts(unit, negative))
         d = 0 - d;
-    /* CARD: a quotient that does not fit into 31 bits and a sign */
-    dcp->unit_overflow = (dividend / d) > (0x7fffffffu + (uint64_t) unequal);
-    lo                 = (uint32_t) dividend;
-    rem                = (uint32_t) (dividend >> 32) - d;
-
-    for (int i = 0; i < 32; i++) {
-        const int below = rem >> 31;
-
-        rem = (rem << 1) | (lo >> 31);
-        rem = below ? (rem + d) : (rem - d);
-        lo  = (lo << 1) | !(rem >> 31);
-    }
-    if (rem >> 31) {
-        if ((uint32_t) (rem + d) < d) /* a carry */
-            rem += d;
-    } else if (rem >= d)
-        rem -= d;
-
-    dcp->rl = unequal ? (0 - lo) : lo;
-    dcp->rh = negative ? (0 - rem) : rem;
+    unit->high = (unit->high + d) & 0x1ffffffffULL;
 }
 
-/* 21-3D: multiply and divide by a register. CARD: one that is started while
-   another is still running does not get its operands. The first one ends when it
-   would have, with its own result; only the conditions come from the second.
+static void
+unit_divide_step(dcp_unit_t *unit)
+{
+    /* The sign that counts is the one before the shift. */
+    const int negative = unit_negative(unit, unit->old_kind);
+    int       bit;
 
-   Not modelled, because no program is known to do it: the steps that are left
-   are done in the second one's way. That changes the result if a multiplication
-   and a division meet, or a signed and an unsigned one with certain values. */
+    if (unit->step != 0) {
+        unit->high = ((unit->high << 1) | (unit->low >> 31)) & 0x1ffffffffULL;
+        unit->low <<= 1;
+    }
+    unit_add_or_subtract(unit, negative);
+
+    bit = !unit_negative(unit, unit->kind);
+    if (!(unit->kind & UNIT_UNSIGNED))
+        bit ^= unit->d >> 31;
+    if (unit->step != 0)
+        unit->low |= bit;
+    unit->bits = (unit->bits << 1) | bit;
+}
+
+/* The last step of a division: the remainder gets the sign of the dividend. */
+static void
+unit_correct(dcp_unit_t *unit)
+{
+    const uint32_t size     = (unit->d >> 31) ? (0 - unit->d) : unit->d;
+    const int      negative = unit_negative(unit, unit->old_kind);
+    uint32_t       rest     = (uint32_t) unit->high;
+
+    if (unit->kind & UNIT_UNSIGNED) {
+        if (unit_negative(unit, unit->kind))
+            unit_add_or_subtract(unit, 1);
+        return;
+    }
+    if (unit->dividend_negative)
+        rest = 0 - rest;
+    if ((rest >> 31) ? ((uint32_t) (rest + size) < size) : (rest >= size))
+        unit_add_or_subtract(unit, negative);
+    unit->low += (unit->dividend_negative && ((uint32_t) unit->high != 0)) ^ (unit->d >> 31);
+}
+
+/* Do the steps of the cycles that have passed. The last cycle has none. */
+static void
+unit_run(dcp_t *dcp)
+{
+    dcp_unit_t *unit   = &dcp->unit;
+    uint32_t    passed = dcp->clock - unit->start;
+
+    if (passed >= unit->duration)
+        passed = unit->duration - 1;
+    for (const int steps = (int) (2 * passed) - unit->delay; unit->step < steps; unit->step++) {
+        if (unit->multiplies)
+            unit_multiply_step(unit);
+        else if (unit->step < 33)
+            unit_divide_step(unit);
+        else
+            unit_correct(unit);
+        unit->old_kind = unit->kind;
+    }
+}
+
+/* Reading or writing the result waits for the end. */
+static void
+unit_finish(dcp_t *dcp)
+{
+    dcp_unit_t *unit = &dcp->unit;
+
+    if ((dcp->clock - unit->start) < unit->duration)
+        dcp->clock = unit->start + unit->duration;
+    unit_run(dcp);
+}
+
+/* 21-3D: multiply and divide by a register. */
 static void
 op_multiply(dcp_t *dcp, int row, int r, int s)
 {
-    const uint32_t val = dcp->r[s];
-    const uint32_t hi  = dcp->r[s & 14]; /* a 64-bit value: an even register */
-    const uint32_t lo  = dcp->r[s | 1];  /* and the one after it */
-    const uint32_t a   = dcp->r[r];
-    uint64_t       p;
+    dcp_unit_t    *unit = &dcp->unit;
+    const uint32_t val  = dcp->r[s];
+    const uint32_t a    = dcp->r[r];
+    const uint32_t left = unit->duration - (dcp->clock - unit->start);
+    uint32_t       hi   = dcp->r[s & 14]; /* a 64-bit value: an even register */
+    uint32_t       lo   = dcp->r[s | 1];  /* and the one after it */
+    uint64_t       size;
 
+    set_fixed(dcp);
     dcp->unit_lt = (a ^ val) >> 31;
-    if ((dcp->clock - dcp->unit_start) < dcp->unit_cycles) {
-        set_fixed(dcp);
+    unit_run(dcp);
+    if ((dcp->clock - unit->start) < unit->duration) {
+        unit->kind = row;
+        if ((left != 1) || (row & UNIT_MULTIPLY) || !(row & UNIT_LONG))
+            return;
+        /* CARD: in the last cycle the two halves of the dividend come one place
+           late. The first is left over from the operation before. */
+        lo = hi;
+        hi = unit->other;
+    }
+
+    dcp->unit_overflow = 0;
+    unit->other        = dcp->r[s | 1];
+    unit->kind         = row;
+    unit->old_kind     = row;
+    unit->multiplies   = !!(row & UNIT_MULTIPLY);
+    unit->start        = dcp->clock;
+    unit->step         = 0;
+    unit->bits         = 0;
+    unit->negative     = 0;
+    unit->delay        = 0;
+    unit->d            = a;
+    unit->high         = 0;
+    unit->low          = val;
+    if (row & UNIT_MULTIPLY) {
+        unit->duration = 17; /* CARD, as the other two */
         return;
     }
-    dcp->unit_overflow = 0;
-    dcp->unit_start    = dcp->clock;
-    dcp->unit_cycles   = (row < 2) ? 18 : ((row < 4) ? 17 : 16); /* CARD */
 
-    switch (row) {
-        case 0:           /* 32 by 32 bits, signed */
-        case 1:           /* the same, unsigned */
-            if (a == 0) { /* CARD: dividing by 0 returns the dividend */
-                dcp->rl = val;
-                dcp->rh = 0;
-                dcp->bus.divided_by_zero(dcp->bus.priv);
-            } else if (row == 0)
-                divide_signed(dcp, (uint32_t) ((int32_t) val >> 31), val, a);
-            else
-                divide(dcp, 0, val, a);
-            break;
-        case 2:           /* 64 by 32 bits, signed: a pair of registers is the dividend */
-        case 3:           /* the same, unsigned */
-            if (a == 0) { /* CARD: the remainder is 0 for a negative dividend */
-                dcp->rh = ((row == 2) && (hi >> 31)) ? 0 : lo;
-                dcp->rl = hi;
-                dcp->bus.divided_by_zero(dcp->bus.priv);
-            } else if (row == 2)
-                divide_signed(dcp, hi, lo, a);
-            else
-                divide(dcp, hi, lo, a);
-            break;
-        case 4: /* signed */
-        case 6:
-            p       = (uint64_t) ((int64_t) (int32_t) a * (int32_t) val);
-            dcp->rl = (uint32_t) p;
-            dcp->rh = (uint32_t) (p >> 32);
-            break;
-        default: /* 5, 7: unsigned */
-            p       = (uint64_t) a * val;
-            dcp->rl = (uint32_t) p;
-            dcp->rh = (uint32_t) (p >> 32);
-            break;
+    if (row & UNIT_LONG) {
+        unit->duration = 18;
+        unit->high     = hi;
+        unit->low      = lo;
+    } else {
+        unit->duration = 19;
+        unit->delay    = 2;
+        hi             = (!(row & UNIT_UNSIGNED) && (val >> 31)) ? 0xffffffff : 0;
+        lo             = val;
+        unit->high     = hi;
     }
-    set_fixed(dcp);
+    unit->dividend_negative = !(row & UNIT_UNSIGNED) && (hi >> 31);
+    if (unit->dividend_negative)
+        unit->high |= 0x100000000ULL;
+
+    if (a == 0) {
+        /* CARD: dividing by 0 returns the dividend, the halves of a long one
+           exchanged. The remainder is 0 if that is negative. */
+        unit->step = 34;
+        unit->low  = (row & UNIT_LONG) ? hi : val;
+        unit->high = ((row & UNIT_LONG) && !unit->dividend_negative) ? lo : 0;
+        dcp->bus.divided_by_zero(dcp->bus.priv);
+    } else if (!(row & UNIT_UNSIGNED)) {
+        /* CARD: a quotient that does not fit into 31 bits and a sign */
+        size = ((uint64_t) hi << 32) | lo;
+        if (unit->dividend_negative)
+            size = 0 - size;
+        size /= (a >> 31) ? (0 - a) : a;
+        dcp->unit_overflow = size > (0x7fffffffu + (uint64_t) (unit->dividend_negative != (int) (a >> 31)));
+    }
 }
 
 static void

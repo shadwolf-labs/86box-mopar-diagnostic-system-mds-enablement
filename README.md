@@ -15,8 +15,8 @@ the existing ones; nothing 86Box already does is changed.
 > **Where this stands (31 December 2026).** The MDS runs. IBM's own display drivers
 > for DOS, Windows 3.1 and OS/2 1.3 now run too: the palette signal that stopped
 > them was measured on the real card on 29 December and is now understood. The Image
-> Adapter/A gives the same answer as my real card in 3,524 of 3,535 cases of the
-> largest test (99.6%).
+> Adapter/A gives the same answer as my real card in 3,525 of 3,535 cases of the
+> largest test (99.7%).
 >
 > What is still open is small and listed under [what is left](#what-is-left).
 
@@ -108,10 +108,10 @@ answers compared:
 
 | | Same as the real card |
 |---|---|
-| **Image Adapter/A, largest test (28 December 2026)** | **3,524 of 3,535** |
+| **Image Adapter/A, largest test (28 December 2026)** | **3,525 of 3,535** |
 | - memory window and program memory | 261 of 261 |
 | - calculations, loads, stores and jumps | 2,727 of 2,733 |
-| - long random series of instructions | 162 of 165 |
+| - long random series of instructions | 163 of 165 |
 | - random drawings | 129 of 130 |
 | - palette flags and picture checksums | 245 of 246 |
 | - undocumented instructions (not in the total) | 123 of 123 |
@@ -123,6 +123,7 @@ answers compared:
 | - speed of 99 small programs | 97 within 2% |
 | - conditions 8 to 12 and 14, after many instructions (29 December 2026) | 2,016 of 2,016 |
 | - drawing with 1-bit pixels (29 and 30 December 2026) | 496 of 496 |
+| - multiplications and divisions that overlap (31 December 2026) | 11,186 of 11,520 |
 | - what IBM's DOS driver 2.10 does to the ports as it starts (31 December 2026) | 912 of 912 |
 | **MC-GPIB** | |
 | - earlier tests, all answers | 3,229 of 3,248 |
@@ -130,15 +131,15 @@ answers compared:
 | **Dual Async Adapter/A** | |
 | - the cart test of 27 December 2026 | 798 of 839 |
 
-The 11 cases left in the largest display card test were repeated on 31 December, most of
+The cases left in the largest display card test were repeated on 31 December, most of
 them many times. Two, a drawing and a checksum, were bad readings: every repetition
 agrees with the emulator. In six a condition is sometimes read too late after a load.
 Three of these came back, always equally often, so this follows the card's timing and
-is no defect; the other three did not come back. Of the three random series one is
+is no defect; the other three did not come back. Of the two random series one is
 explained.
 
 Another 115 random series are not in the total, because they start a multiplication or
-division while another is running. The emulated card matches 83 of them.
+division while another is running. The emulated card matches 106 of them.
 
 Of the serial card's 41 differences, 16 are small differences in timing and 3 only
 name the slot the card is in. The rest come from 86Box's own serial port, which the
@@ -147,7 +148,7 @@ order, short characters in loopback, and some status values after a break or a
 reset. See [how-it-works.md](docs/how-it-works.md#the-serial-card).
 
 These numbers cover what was tested, and the largest test was aimed at the weak
-spots. They do not mean that 99.6% of everything the card can do is right.
+spots. They do not mean that 99.7% of everything the card can do is right.
 
 The differences are explained in [hardware-notes.md](docs/hardware-notes.md) and
 [how-it-works.md](docs/how-it-works.md). The test programs, with source, are in
@@ -156,16 +157,12 @@ of the display card tests.
 
 ### What is left
 
-1. **A multiplication and a division that overlap**, or a signed and an unsigned one. The
-   card then finishes the first with the method of the second. No software is known to
-   do this. Two of the same kind are right, and so is any that starts after the other is
-   finished.
-2. **Small things that no software is known to use:** one signal of the processor
+1. **Small things that no software is known to use:** one signal of the processor
    (condition 12), a wrong value that an instruction sees right after another that
    exchanges a register with itself, a condition that is read late once in a while
    after a load, the watch on the PC's memory, and a few ports whose use freezes the
    real computer.
-3. **AIX's colors need a change in 86Box's VGA**, not in the card. See below.
+2. **AIX's colors need a change in 86Box's VGA**, not in the card. See below.
 
 **AIX's colors.** AIX reads its colors back from the VGA and loads them into the card one
 place off. The real VGA of a Model 80 does this to it as well. But 86Box's VGA then

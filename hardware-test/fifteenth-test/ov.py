@@ -30,5 +30,5 @@ def alone(op,d,hi,lo):
     if op==0x2d: return udiv(hi,lo,d)
     p=(sx(d)*sx(hi) if op==0x31 else d*hi)&(1<<64)-1
     return p>>32,p&M
-def table(a,b,k): 
+def table(a,b,k):
     x=u(r['two.%02x.%02x.%d.out'%(a,b,k)]); return {(row,n):x[(row*20+n)*2:(row*20+n)*2+2] for row in range(8) for n in range(20)}

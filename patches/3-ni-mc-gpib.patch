@@ -1,4 +1,4 @@
-From 71802077ecacca01b6e20a2148a693e73dfbca03 Mon Sep 17 00:00:00 2001
+From 1b5b8e1a237d1b4ac8fd04fc6b084c71ada42668 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 27 Dec 2026 18:09:05 +0000
 Subject: [PATCH 3/3] gpib: National Instruments MC-GPIB

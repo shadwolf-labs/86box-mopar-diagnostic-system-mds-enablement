@@ -180,12 +180,56 @@ main(void)
 
         dcp_reset(&dcp);
         code[0]  = cases[i][0];
+        code[1]  = 0x9084; /* r4 = remainder */
+        code[2]  = 0x9095; /* r5 = quotient */
         dcp.r[1] = cases[i][1];
         dcp.r[2] = cases[i][2];
         dcp.r[3] = cases[i][3];
-        (void) dcp_run(&dcp, 1);
-        if ((dcp.rl != cases[i][4]) || (dcp.rh != cases[i][5])) {
-            printf("divide %d: %08x rest %08x\n", i, dcp.rl, dcp.rh);
+        (void) dcp_run(&dcp, 22);
+        if ((dcp.r[5] != cases[i][4]) || (dcp.r[4] != cases[i][5])) {
+            printf("divide %d: %08x rest %08x\n", i, dcp.r[5], dcp.r[4]);
+            failures++;
+        }
+    }
+
+    /* CARD: an operation that is started while another is running changes how the
+       first goes on. r1 and r2:r3 are 12345h and 123489ABCDEFh, r4 and r6:r7 are
+       07654321h and 01020304A5A5C3C3h. First and second operation, instructions
+       between them, high and low half of the result. */
+    for (int i = 0; i < 12; i++) {
+        static const uint32_t cases[12][5] = {
+            { 0x3521, 0x3564, 0,  0x00000000, 0x14b60404 }, /* of the same kind: ignored */
+            { 0x3121, 0x3564, 0,  0x00000004, 0x14ace9dc },
+            { 0x3521, 0x3164, 1,  0x00001230, 0x14da6ca4 },
+            { 0x3521, 0x2d64, 0,  0x0000122f, 0xeb531624 },
+            { 0x3521, 0x2964, 0,  0x00001233, 0xc2e5ea7c },
+            { 0x3121, 0x2964, 5,  0x00001fff, 0xcbe4c404 },
+            { 0x2d21, 0x2d64, 12, 0x0000147f, 0x100032b0 }, /* ignored */
+            { 0x2d21, 0x3564, 0,  0x89aaaaaa, 0x1fffedcb },
+            { 0x2d21, 0x3564, 11, 0x00c730aa, 0x100032ff },
+            { 0x2d21, 0x3164, 0,  0x15432def, 0x10003fff },
+            { 0x2121, 0x2d64, 17, 0xc78b2784, 0x8176eb80 }, /* in the last cycle */
+            { 0x2d21, 0x2d64, 17, 0x05a27abe, 0x22e32d65 }  /* after the end */
+        };
+        int n = 0;
+
+        dcp_reset(&dcp);
+        code[n++] = cases[i][0];
+        for (uint32_t k = 0; k < cases[i][2]; k++)
+            code[n++] = 0xe7ff;
+        code[n++] = cases[i][1];
+        code[n++] = 0x9088; /* r8 = high half */
+        code[n++] = 0x9099; /* r9 = low half */
+        dcp.r[1]  = 0x00012345;
+        dcp.r[2]  = 0x00001234;
+        dcp.r[3]  = 0x89abcdef;
+        dcp.r[4]  = 0x07654321;
+        dcp.r[6]  = 0x01020304;
+        dcp.r[7]  = 0xa5a5c3c3;
+        while (dcp.pc < (uint32_t) (2 * n))
+            (void) dcp_run(&dcp, 1);
+        if ((dcp.r[8] != cases[i][3]) || (dcp.r[9] != cases[i][4])) {
+            printf("overlap %d: %08x %08x\n", i, dcp.r[8], dcp.r[9]);
             failures++;
         }
     }

@@ -36,7 +36,7 @@ ardent-tool.com/video/Image.html (photos and part list).
 | Mixes, color compare, other pixel sizes | 244 of 244 |
 | Single processor instructions | 1,926 of 1,952 |
 | Multiply and divide | 216 of 216 |
-| **Test of 28 December 2026** (below) | 3,524 of 3,535 |
+| **Test of 28 December 2026** (below) | 3,525 of 3,535 |
 | Conditions 8 to 12 and 14 after many instructions (29 December 2026) | 2,016 of 2,016 |
 | Drawing with 1-bit pixels, 16 mixes (29 December 2026) | 320 of 320 |
 | The same on random pictures, 11 mixes (30 December 2026) | 176 of 176 |
@@ -70,7 +70,7 @@ IBM's program uses none of these.
 | Instructions on random values | 1,550 of 1,550 |
 | Loads and stores, every form and alignment | 1,124 of 1,130 |
 | Jumps, calls, loops | 53 of 53 |
-| Random series of instructions | 162 of 165 |
+| Random series of instructions | 163 of 165 |
 | Random drawings | 129 of 130 |
 | Checksums of pictures | 79 of 80 |
 | Undocumented instruction words (not in the total) | 123 of 123 |
@@ -81,12 +81,12 @@ What differs:
   with an offset or a 32-bit address, for one of ten values each. There the real
   card gives both or neither of the two, which exclude each other; as each condition
   is read in a run of its own, they seem to change from one run to the next.
-- The three random series were not explained one by one.
+- Two random series; see the last test of 31 December.
 - One checksum does not agree with the card's own other checksums, which add up
   (it is linear); the emulated value does. One drawing reads back as if shifted.
   Both are taken to be bad readings.
 - 115 more series start a multiplication or division while another is running.
-  They are not in the total. 83 of them are the same.
+  They are not in the total. 106 of them are the same.
 - Not counted: samples of moving things, such as the exact number of passes of a
   loop that waits for the display, and what registers 0Eh and 10h read during
   the palette test.
@@ -212,28 +212,32 @@ Windows 3.1 (photos: `screenshots/real-cart-*.jpg`).
 
 `hardware-test/fifteenth-test`. It ran to its end.
 
-**Overlapping multiplications and divisions.** The unit works in steps: 16 cycles for a
-multiplication, 17 for a division of 64 bits, 18 for one of 32 bits.
+**Overlapping multiplications and divisions** showed how the unit works. One circuit does
+both, one bit per step and two steps per cycle; `vid_ibm_dcp.c` does the same steps.
 
+- Each step shifts the two halves of the result and adds the operand, subtracts it, or
+  does neither. To multiply it shifts right, and signed numbers use Booth's method. To
+  divide it shifts left and subtracts or adds by the sign of the remainder, without
+  restoring it. Negative numbers are divided as they are. A last step may correct the
+  remainder.
 - Reading the result waits for the end. The operands are read once, at the start.
-- One that is started while another runs does not get its operands and takes no time.
-  The first ends when it would have. If both are of the same kind, its result is right.
-  This is in the source.
-- If they are of different kinds, the steps that are left are done as the second kind
-  would. Not in the source. For a multiplication of signed numbers that is changed to
-  unsigned at step i (0 to 15), a the first factor and m the second, both positive, the
-  result is off by 4^i * (2^32 - k*a), where k is 2 if bits 2i and 2i-1 of m are 1 and
-  0, and 1 if bit 2i-1 is 1; if both are 0 it is right.
-- In the last cycles the same test can give different answers, probably because the
-  processor is held up by memory refresh.
+- An operation that is started while another runs does not get its operands and takes no
+  time. It only changes the kind of operation: whether a step adds anything follows at
+  once, whether it adds or subtracts one step later.
+- In the last cycle a 64-bit division does start, but the halves of its dividend come one
+  place late: the first is left over from the operation before.
+
+This gives the same result in 5,472 of the 5,515 cases in which the card gave the same
+answer twice. In the other 245 the card's two answers differ, and in 242 of them one is
+the emulated one. They are probably shifted by a pause, such as memory refresh.
 
 | Second one starts | Same as the real card |
 |---|---|
 | after the end of the first | 1,152 of 1,152 |
 | before, same kind | 2,080 of 2,080 |
-| before, signed and unsigned | 1,679 of 2,080 |
-| before, multiplication and division | 1,950 of 3,328 |
-| in the last cycles | 2,079 of 2,880 |
+| before, signed and unsigned | 2,070 of 2,080 |
+| before, multiplication and division | 3,265 of 3,328 |
+| in the last cycles | 2,619 of 2,880 |
 
 **The cases that had differed on 28 December.**
 
@@ -242,8 +246,9 @@ multiplication, 17 for a division of 64 bits, 18 for one of 32 bits.
   every run of 8,000, for example 182 times. An instruction in between can make it
   disappear or happen more often. So a fixed rhythm is behind it, probably memory
   refresh, and not chance. Three did not come back. Not emulated.
-- The three random series differ in the same way as before. One contains an exchange of
-  a register with itself. The other two are not explained.
+- The random series differ in the same way as before. One is right since overlapping
+  operations are. One contains an exchange of a register with itself. One is not
+  explained.
 
 **After an exchange of a register with itself** (58rr) the next instruction sees a wrong
 value if it uses r: as the operand in bits 4 to 7 it is the instruction's own word,
