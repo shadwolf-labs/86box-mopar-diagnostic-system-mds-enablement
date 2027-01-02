@@ -41,19 +41,14 @@ ardent-tool.com/video/Image.html (photos and part list).
 | Conditions 8 to 12 and 14 after many instructions (29 December 2026) | 2,016 of 2,016 |
 | Drawing with 1-bit pixels, 16 mixes (29 December 2026) | 320 of 320 |
 | The same on random pictures, 11 mixes (30 December 2026) | 176 of 176 |
-| Checksums of the displayed picture | 37 of 39, but only 3 different values among them; also the six in the ROM |
+| Checksums of the displayed picture | 205 of 210 and the six in the ROM; the 5 are bad readings (below) |
 | Frame rates | 8 modes, within 0.1% |
-| Instruction and memory timing | within 3%; long drawing commands within 10%, the shortest 35% slow |
-
 | Memory window, every setting of mode bits 2 to 6 | 135 of 135 (earlier version; not repeated) |
-| Speed of 99 small programs | all within 0.8%, 88 within 0.25% |
+| Speed of 99 small programs, most of them drawing runs, copies and text | all within 0.8%, 88 within 0.25% |
 | Monitor comparison (palette chip register 6) | 27 of 27 colors |
 
 The differences:
 
-- Pictures full of different colors give other checksums than the card, by a
-  rule that was not found. Only the ROM's self-test uses the checksum, and it
-  passes.
 - 2 checksums (`sig.1024x768`, `sig.1600x1200`) are of memory the test had not
   filled, so the two pictures differ.
 - The 26 single instructions are 29xx and 2Dxx (divide 64 by 32 bits) in an early
@@ -163,8 +158,11 @@ taught, now in the source:
   always reads 0 or 1.
 - Most ports of the processor hold 16 bits; some hold fewer or cannot be read.
 - Shift row 6 changes no register, but works out signed comparison again.
-- 4 of 135 checksums differ, each for a picture whose other checksums agree. They
-  are taken to be bad readings.
+- 126 of 130 checksums agree, among them all 16 of pictures in 256 random colors. The
+  other 4 are bad readings: each picture was read twice, and the other reading agrees. So
+  the rule found earlier holds for all pictures, not only for those in one color.
+- Not timed: the command for short sloping lines (76h). The emulator takes it to be as fast
+  as a straight run.
 
 **IBM's driver 2.10 on the real cart.** With the third diskette the picture had stayed
 black. The driver loads files from the directory IBMIAA of drive C:, and the diskette

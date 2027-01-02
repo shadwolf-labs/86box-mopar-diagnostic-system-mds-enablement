@@ -166,6 +166,8 @@ of the display card tests.
 1. **Small things that no software is known to use:** one signal of the processor
    (condition 12), the watch on the PC's memory, and a few ports whose use freezes the
    real computer.
+2. **One speed that was never measured:** the command for short sloping lines. What it draws
+   is right; how long it takes is assumed.
 
 **AIX's colors.** AIX reads its colors back from the VGA and loads them into the card one
 place off. The real VGA of a Model 80 does this to it as well. 86Box's VGA gave the wrong

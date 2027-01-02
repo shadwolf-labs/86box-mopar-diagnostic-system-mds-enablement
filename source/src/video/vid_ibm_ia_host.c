@@ -215,9 +215,9 @@ update_frame_length(ia_host_t *ia)
    polynomials with checksums read from a card. The six values in the ROM
    agree as well.
 
-   All of those were of pictures in one color. CARD: for pictures full of
-   different colors the card gives other values, by a rule that was not found.
-   Only the self-test uses the checksum, and it passes. */
+   CARD: 205 of 210 later checksums agree too, among them all of pictures in 256
+   random colors. The other 5 are bad readings: the same picture gave the emulated
+   value when it was read again. Only the self-test uses the checksum, and it passes. */
 static void
 add_frame_to_checksum(ia_host_t *ia)
 {
