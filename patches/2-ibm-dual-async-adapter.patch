@@ -1,4 +1,4 @@
-From 80c4622b173468cc23c15521007605594cee5d8e Mon Sep 17 00:00:00 2001
+From d796ba0ec8ef14f34f8ac9c0be377cc25e814973 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 27 Dec 2026 16:19:08 +0000
 Subject: [PATCH 2/3] serial: IBM Dual Async Adapter/A
@@ -359,7 +359,7 @@ index 8866e2fa56..6b8369e453 100644
          ibm_pc700_power_test.cpp
 diff --git a/tests/device/serial_board_mca_test.c b/tests/device/serial_board_mca_test.c
 new file mode 100644
-index 0000000000..4e9d67caf1
+index 0000000000..8662a4e70f
 --- /dev/null
 +++ b/tests/device/serial_board_mca_test.c
 @@ -0,0 +1,209 @@
@@ -387,7 +387,7 @@ index 0000000000..4e9d67caf1
 +static serial_t      uarts[SERIAL_MAX];
 +static mca_serial_t *card;
 +
-+ser_port_t     com_ports[SERIAL_PORTS];
++ser_port_t     com_ports[SERIAL_MAX];
 +const device_t ns16550_device;
 +
 +void

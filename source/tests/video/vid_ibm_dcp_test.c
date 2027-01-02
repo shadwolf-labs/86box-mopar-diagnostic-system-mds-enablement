@@ -349,6 +349,109 @@ main(void)
             printf("load %u cycles after a refresh: %d %d %d\n", begun % 131, dcp.carry, dcp.lt, dcp.gt);
             failures++;
         }
+
+        dcp_reset(&dcp); /* not with offsets below -2 */
+        code[1]   = 0xfffd;
+        dcp.r[1]  = 0x103;
+        dcp.clock = begun;
+        (void) dcp_run(&dcp, 1);
+        if (dcp.carry || !dcp.lt || dcp.gt) {
+            printf("load at -3, %u cycles after a refresh: %d %d %d\n", begun % 131, dcp.carry, dcp.lt, dcp.gt);
+            failures++;
+        }
+    }
+
+    /* CARD: what a load or store costs when a refresh holds it up. Cycles are counted
+       from the start of the first instruction, "before" cycles before the refresh,
+       to the one after the last. All were measured. */
+    static const struct {
+        uint16_t    words[9];
+        int         count;
+        uint32_t    before;
+        uint32_t    cycles;
+        const char *what;
+    } held[] = {
+        { { 0xe7ff, 0xe7ff, 0xe7ff, 0x64ba, 0xc701, 0xe7ff, 0xe7ff, 0xe7ff },         8, 4, 10, "load 32, jump"        },
+        { { 0xe7ff, 0xe7ff, 0xe7ff, 0x62ba, 0xc701, 0xe7ff, 0xe7ff, 0xe7ff, 0xe7ff }, 9, 4, 10, "load 16, jump"        },
+        { { 0xe7ff, 0xe7ff, 0xe7ff, 0x64ba, 0xe7ff, 0x64ba, 0xe7ff },                 7, 7, 12, "load, load"           },
+        { { 0xe7ff, 0xe7ff, 0xe7ff, 0x63ba, 0xe7ff, 0x64ba, 0xe7ff, 0xe7ff },         8, 6, 11, "store, load"          },
+        { { 0xe7ff, 0x914b, 0xe7ff, 0x64ba, 0xe7ff, 0xe7ff, 0xe7ff },                 7, 4, 11, "read a port, load"    },
+        { { 0xe7ff, 0xe7ff, 0x7bba, 0x0004, 0x7cba, 0x0004, 0xc701, 0xe7ff, 0xe7ff }, 9, 6, 12, "store, load, jump"    },
+        { { 0xe7ff, 0xe7ff, 0xe7ff, 0x65ba, 0xe7ff, 0x61bd, 0xe7ff, 0xe7ff, 0xe7ff }, 9, 6, 11, "store 32, store"      },
+        { { 0xe7ff, 0xe7ff, 0xe7ff, 0x65ba, 0xc701, 0xe7ff, 0x64ba, 0xe7ff },         8, 6, 12, "store 32, jump, load" },
+        { { 0xe7ff, 0xe7ff, 0xe7ff, 0xe7ff, 0x74ba, 0xe7ff, 0xe7ff, 0xe7ff, 0xe7ff }, 9, 4, 12, "load, stepping down"  }
+    };
+
+    for (size_t i = 0; i < sizeof(held) / sizeof(held[0]); i++) {
+        dcp_reset(&dcp);
+        code[0] = 0xe7ff;
+        for (int j = 0; j < held[i].count; j++)
+            code[j + 1] = held[i].words[j];
+        code[held[i].count + 1] = 0xe7ff;
+        dcp.r[10]               = 0x20;
+        dcp.r[13]               = 0x40;
+        dcp.clock               = 131 - held[i].before - 1;
+        while (dcp.pc < (uint32_t) (2 * held[i].count + 4))
+            (void) dcp_run(&dcp, 1);
+        dcp.clock -= 131 - held[i].before + 2;
+        if (dcp.clock != held[i].cycles) {
+            printf("%s: %u cycles instead of %u\n", held[i].what, dcp.clock, held[i].cycles);
+            failures++;
+        }
+    }
+
+    /* CARD: the conditions that come from the address of a load. */
+    static const struct {
+        uint16_t op;
+        uint32_t base;
+        int      carry;
+        int      lt;
+    } address[] = {
+        { 0x64b1, 0x00000020, 1, 0 },
+        { 0x64b1, 0x80000020, 1, 1 },
+        { 0x7cb1, 0x00000020, 0, 1 },
+        { 0x7cb1, 0x80000020, 1, 0 }
+    };
+
+    for (size_t i = 0; i < sizeof(address) / sizeof(address[0]); i++) {
+        dcp_reset(&dcp);
+        code[0]   = address[i].op;
+        code[1]   = 4;
+        dcp.r[1]  = address[i].base;
+        dcp.clock = 20;
+        (void) dcp_run(&dcp, 1);
+        if ((dcp.carry != address[i].carry) || (dcp.lt != address[i].lt) || (dcp.gt == address[i].lt)) {
+            printf("conditions of %04x at %08x: %d %d %d\n", address[i].op, address[i].base, dcp.carry, dcp.lt, dcp.gt);
+            failures++;
+        }
+    }
+
+    /* CARD: "less" when a product is read after something else was calculated. */
+    static const struct {
+        uint16_t op;
+        int      lt;
+    } between[] = {
+        { 0xe7ff, 1 }, /* nothing: the signs of the operands differ */
+        { 0x2314, 1 }, /* r4 <<= 1, positive */
+        { 0x2315, 0 }, /* r5 <<= 1, negative */
+        { 0x2304, 0 }  /* a shift by 0 */
+    };
+
+    for (size_t i = 0; i < sizeof(between) / sizeof(between[0]); i++) {
+        dcp_reset(&dcp);
+        code[0]   = 0x3521; /* r1 = -2 times r2 = 3 */
+        code[1]   = between[i].op;
+        code[2]   = 0x9096; /* r6 = the product */
+        dcp.r[1]  = (uint32_t) -2;
+        dcp.r[2]  = 3;
+        dcp.r[4]  = 1;
+        dcp.r[5]  = 0xc0000000;
+        dcp.clock = 20;
+        (void) dcp_run(&dcp, 3);
+        if (dcp.lt != between[i].lt) {
+            printf("a product read after %04x: %d\n", between[i].op, dcp.lt);
+            failures++;
+        }
     }
 
     /* A loop with delay as the instruction that is delayed; every opcode must

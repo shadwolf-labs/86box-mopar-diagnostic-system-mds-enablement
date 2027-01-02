@@ -1,7 +1,7 @@
 # How it works: notes for whoever takes this further
 
 The [front page](../README.md) says what this is. The patches are made against
-86Box `c3f9f05d71f331df81902b3181527f515c93c232` (master, 1 January 2027)
+86Box `057d7bef23f5dbfac72c3400a0a22e49bb67952c` (master, 2 January 2027)
 and build there with their tests passing. Apply them in order. In function
 they are independent, so each could be its own pull request.
 

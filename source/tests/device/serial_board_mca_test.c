@@ -22,7 +22,7 @@ static int           next_com;
 static serial_t      uarts[SERIAL_MAX];
 static mca_serial_t *card;
 
-ser_port_t     com_ports[SERIAL_PORTS];
+ser_port_t     com_ports[SERIAL_MAX];
 const device_t ns16550_device;
 
 void

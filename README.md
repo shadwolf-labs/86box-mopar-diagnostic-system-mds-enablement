@@ -15,8 +15,8 @@ the existing ones; nothing 86Box already does is changed.
 > **Where this stands (1 January 2027).** The MDS runs. IBM's own display drivers
 > for DOS, Windows 3.1 and OS/2 1.3 now run too: the palette signal that stopped
 > them was measured on the real card on 29 December and is now understood. The Image
-> Adapter/A gives the same answer as my real card in 3,519 of 3,535 cases of the
-> largest test (99.5%).
+> Adapter/A gives the same answer as my real card in 3,525 of 3,535 cases of the
+> largest test (99.7%).
 >
 > **The serial card is part of 86Box now.** Josh Rodd brought it over from here
 > ([pull request 10781](https://github.com/86Box/86Box/pull/10781)); it is in the branch
@@ -113,10 +113,10 @@ answers compared:
 
 | | Same as the real card |
 |---|---|
-| **Image Adapter/A, largest test (28 December 2026)** | **3,519 of 3,535** |
+| **Image Adapter/A, largest test (28 December 2026)** | **3,525 of 3,535** |
 | - memory window and program memory | 261 of 261 |
-| - calculations, loads, stores and jumps | 2,720 of 2,733 |
-| - long random series of instructions | 164 of 165 |
+| - calculations, loads, stores and jumps | 2,725 of 2,733 |
+| - long random series of instructions | 165 of 165 |
 | - random drawings | 129 of 130 |
 | - palette flags and picture checksums | 245 of 246 |
 | - undocumented instructions (not in the total) | 123 of 123 |
@@ -125,12 +125,13 @@ answers compared:
 | - drawing commands, mixes and pixel sizes | 485 of 485 |
 | - multiply and divide | 216 of 216 |
 | - single processor instructions | 1,926 of 1,952 |
-| - speed of 99 small programs | all within 0.8%, 89 within 0.25% |
+| - speed of 99 small programs | all within 0.8%, 88 within 0.25% |
 | - pauses for memory refresh, 96 patterns of 512 probes, each started at the right point (31 December 2026) | 49,152 of 49,152 |
 | - conditions 8 to 12 and 14, after many instructions (29 December 2026) | 2,016 of 2,016 |
 | - drawing with 1-bit pixels (29 and 30 December 2026) | 496 of 496 |
-| - multiplications and divisions that overlap (31 December 2026) | 95.2%; the card agrees with itself in 95.7% |
-| - loads and stores at every place of the refresh rhythm, 348 programs of 512 passes (1 January 2027) | 176,864 of 178,176 passes |
+| - multiplications and divisions that overlap (31 December 2026) | about 95%; the card agrees with itself in 95.7% |
+| - loads and stores at every place of the refresh rhythm, 348 programs of 512 passes (1 January 2027) | all but the 12 programs above 2 GB |
+| - jumps and pairs of accesses in the same rhythm (1 January 2027) | 478 of 501 programs; the other 23 take too long to be timed |
 | - what IBM's DOS driver 2.10 does to the ports as it starts (31 December 2026) | 912 of 912 |
 | **MC-GPIB** | |
 | - earlier tests, all answers | 3,229 of 3,248 |
@@ -138,14 +139,12 @@ answers compared:
 | **Dual Async Adapter/A** | |
 | - the cart test of 27 December 2026 | 814 of 839 |
 
-Of the 16 cases left in the largest display card test, two, a drawing and a checksum,
-were bad readings: every repetition agrees with the emulator. One random series is not
-explained. The other 13 are an oddity of the card. Right after a load or store, a
-conditional jump now and then goes the wrong way, if the card's memory paused at just
-that moment. The real card did this in 6 of 1,130 cases and the emulated one does it in
-7, but not in the same ones, as that depends on the exact cycle in which each began.
-(Before this was emulated the count was 3,526, as the emulated card never slipped.) The
-test of 1 January 2027 in the table is about this.
+Of the 10 cases left in the largest display card test, two, a drawing and a checksum,
+were bad readings: every repetition agrees with the emulator. The other 8 are an oddity
+of the card. Right after a load or store, a conditional jump now and then goes the wrong
+way, if the card's memory paused at just that moment. The emulated card does this by the
+same rule, but where the pause falls when a program starts is chance, so it does not
+happen in the same cases. Two tests of 1 January 2027 in the table are about this.
 
 Another 115 random series are not in the total, because they start a multiplication or
 division while another is running. The emulated card matches 107 of them.
@@ -155,11 +154,11 @@ name the slot the card is in. The rest are some values after a break or a reset,
 86Box's own serial port, which the card uses unchanged. See [how-it-works.md](docs/how-it-works.md#the-serial-card).
 
 These numbers cover what was tested, and the largest test was aimed at the weak
-spots. They do not mean that 99.5% of everything the card can do is right.
+spots. They do not mean that 99.7% of everything the card can do is right.
 
 The differences are explained in [hardware-notes.md](docs/hardware-notes.md) and
 [how-it-works.md](docs/how-it-works.md). The test programs, with source, are in
-[`hardware-test/`](hardware-test), with the results of the GPIB card and of eleven
+[`hardware-test/`](hardware-test), with the results of the GPIB card and of twelve
 of the display card tests.
 
 ### What is left
@@ -213,13 +212,13 @@ You need to build 86Box yourself; there is no ready-made program here.
 ```
 git clone https://github.com/86Box/86Box
 cd 86Box
-git checkout c3f9f05d71f331df81902b3181527f515c93c232
+git checkout 057d7bef23f5dbfac72c3400a0a22e49bb67952c
 git apply 1-ibm-image-adapter.patch
 git apply 2-ibm-dual-async-adapter.patch
 git apply 3-ni-mc-gpib.patch
 ```
 
-That is 86Box as of 1 January 2027. In the branch `version/next` leave out the second
+That is 86Box as of 2 January 2027. In the branch `version/next` leave out the second
 patch, as the serial card is already there. Then build it as
 [86Box's documentation](https://86box.readthedocs.io/) describes.
 

@@ -36,8 +36,8 @@ ardent-tool.com/video/Image.html (photos and part list).
 | Mixes, color compare, other pixel sizes | 244 of 244 |
 | Single processor instructions | 1,926 of 1,952 |
 | Multiply and divide | 216 of 216 |
-| **Test of 28 December 2026** (below) | 3,519 of 3,535 |
-| Loads and stores at every place of the refresh rhythm (1 January 2027) | 176,864 of 178,176 |
+| **Test of 28 December 2026** (below) | 3,525 of 3,535 |
+| Loads and stores at every place of the refresh rhythm (1 January 2027) | 336 of 348 programs without any difference |
 | Conditions 8 to 12 and 14 after many instructions (29 December 2026) | 2,016 of 2,016 |
 | Drawing with 1-bit pixels, 16 mixes (29 December 2026) | 320 of 320 |
 | The same on random pictures, 11 mixes (30 December 2026) | 176 of 176 |
@@ -46,7 +46,7 @@ ardent-tool.com/video/Image.html (photos and part list).
 | Instruction and memory timing | within 3%; long drawing commands within 10%, the shortest 35% slow |
 
 | Memory window, every setting of mode bits 2 to 6 | 135 of 135 (earlier version; not repeated) |
-| Speed of 99 small programs | all within 0.8%, 89 within 0.25% |
+| Speed of 99 small programs | all within 0.8%, 88 within 0.25% |
 | Monitor comparison (palette chip register 6) | 27 of 27 colors |
 
 The differences:
@@ -69,23 +69,22 @@ IBM's program uses none of these.
 | Instruction RAM through the window | 128 of 128 |
 | Flags while the PC writes the palette | 166 of 166 |
 | Instructions on random values | 1,550 of 1,550 |
-| Loads and stores, every form and alignment | 1,124 of 1,130 |
+| Loads and stores, every form and alignment | 1,122 of 1,130 |
 | Jumps, calls, loops | 53 of 53 |
-| Random series of instructions | 163 of 165 |
+| Random series of instructions | 165 of 165 |
 | Random drawings | 129 of 130 |
 | Checksums of pictures | 79 of 80 |
 | Undocumented instruction words (not in the total) | 123 of 123 |
 
 What differs:
 
-- 13 loads and stores differ in only one of the conditions 4 to 6. In 6 of them it is the
-  real card that gives the odd one, in 7 the emulated one; see "Conditions after a load".
-- One random series; not explained.
+- 8 loads and stores differ in one or two of the conditions 4 to 6, where a refresh fell in
+  a different place; see "Conditions after a load".
 - One checksum does not agree with the card's own other checksums, which add up
   (it is linear); the emulated value does. One drawing reads back as if shifted.
   Both are taken to be bad readings.
 - 115 more series start a multiplication or division while another is running.
-  They are not in the total. 106 of them are the same.
+  They are not in the total. 107 of them are the same.
 - Not counted: samples of moving things, such as the exact number of passes of a
   loop that waits for the display, and what registers 0Eh and 10h read during
   the palette test.
@@ -163,8 +162,7 @@ taught, now in the source:
   10h inverts blanking, 20h inverts vertical sync, and without 40h or 80h blanking
   always reads 0 or 1.
 - Most ports of the processor hold 16 bits; some hold fewer or cannot be read.
-- A shift ends the special conditions that reading a product brings. Shift row 6
-  changes no register, but works out signed comparison again.
+- Shift row 6 changes no register, but works out signed comparison again.
 - 4 of 135 checksums differ, each for a picture whose other checksums agree. They
   are taken to be bad readings.
 
@@ -228,7 +226,7 @@ both, one bit per step and two steps per cycle; `vid_ibm_dcp.c` does the same st
 This gives the same result in 5,472 of the 5,515 cases in which the card gave the same
 answer twice. In the other 245 the card's two answers differ, and in 242 of them one is
 the emulated one: the card pauses for memory refresh, and where that falls is chance
-(next section). With that in the emulator, 95.2% of its answers are those of one run of
+(next section). With that in the emulator, about 95% of its answers are those of one run of
 the card. Two runs of the card agree in 95.7%.
 
 | Second one starts | Same as the real card |
@@ -247,7 +245,8 @@ the card. Two runs of the card agree in 95.7%.
   disappear or happen more often. In the next test they came back every 13th, 31st, 33rd
   or 53rd time. So memory refresh is behind it; see "Conditions after a load".
 - The random series differ in the same way as before. One is right since overlapping
-  operations are, and one since the exchange below is. One is not explained.
+  operations are, one since the exchange below is, and one since 1 January 2027, see
+  "Conditions when a product is read late".
 
 **After an exchange of a register with itself** (58rr) the next instruction sees a wrong
 value if it uses r: as the operand in bits 4 to 7 it is the instruction's own word,
@@ -287,42 +286,73 @@ programs of the earlier tests.
 With these rules the emulator gives all 49,152 probes of 96 patterns, and the 99
 programs take as long as on the card within 0.8%.
 
-A few programs with several memory accesses still slip by a cycle now and then. In the emulator the rhythm starts again whenever the processor is reset; on the card it
+In the emulator the rhythm starts again whenever the processor is reset; on the card it
 goes on.
 
 ### Conditions after a load
 
-`hardware-test/seventeenth-test` of 1 January 2027.
+`hardware-test/seventeenth-test` and `eighteenth-test`, both of 1 January 2027.
 
-Conditions 4 to 6 (carry, less, greater) after a load or store come from the addition of
-the address. Normally "less" is the opposite of the sign of the sum and carry is 0.
+Conditions 4 to 6 (carry, less, greater) after a load or store come from the address.
 
+- With an offset, carry is the top bit of the address and "less" the opposite. Without an
+  offset, carry is set and "less" is the top bit. The two forms that step the address set
+  neither; they were only tried with addresses below 2 GB.
 - **If a refresh begins in the cycle before the access starts, the plain sign and carry of
-  the sum stay instead.** The next conditional jump sees them, also with 3 instructions in
-  between. At this place of the rhythm it happened 457 times and about a dozen times not;
-  at the places next to it practically never.
-- It is the same for bytes, halfwords and longwords, offsets, 32-bit offsets and absolute
-  addresses. Without an addition nothing is seen.
-- In 159,744 passes of this test (all but the exception below and the address above 2 GB)
-  the real card gave 986 odd answers and the emulated one 1,043.
-- One exception is not explained: a 32-bit load from 4 bytes before the register never
-  showed it in 24 programs. The emulator does not have this exception.
+  the address sum stay instead.** The next conditional jump sees them, also with 3
+  instructions in between. It is the same for bytes, halfwords and longwords, 16-bit and
+  32-bit offsets and absolute addresses.
+- It does not happen with 16-bit offsets of -3 and below, whatever the size. Why is not
+  known. (The seventeenth test had only tried -4, where it looked like an exception of
+  32-bit loads.)
+
+### What a refresh costs around loads and stores
+
+`hardware-test/eighteenth-test`, 716 programs, most of 512 passes. A load that a refresh holds
+up is made in the first cycle after it. What comes with it:
+
+- If 32 bits are loaded and the target of a jump would be fetched in that same cycle, the
+  target waits one cycle.
+- If the access before ended in the last cycle before the refresh, whatever is fetched in
+  that cycle waits one more. After a load of fewer bits only the target of a jump does.
+  Reading one of the card's ports counts as such an access as well.
+- A 32-bit store whose end is held up is finished one cycle earlier if the next access has
+  been waiting for it since the refresh began.
+- A load that steps the address back first takes one more cycle if a refresh begins
+  together with it. This was measured with 32 bits.
 - A call and a return take one cycle more each than was thought, as every taken branch
-  does. A load that steps the address back first also takes one more.
+  does. So does a jump to an address in a register (A4, A6). A load that steps the address
+  back first also takes one more.
 
-| | Before | Now |
-|---|---|---|
-| This test, loads and stores, programs of 512 passes without any difference | 15 of 348 | 298 of 348 |
-| - single passes | 167,024 of 178,176 | 176,864 of 178,176 |
-| This test, older loops | 15 of 36 | 32 of 36 |
-| This test, how long instructions take | 54 of 82 | 73 of 82 |
-| The eighth card test, loads | 94 of 108 | 104 of 108 |
-| The seventh card test, loads repeated 8,000 times | 13 of 18 | 16 of 18 |
+The first three rules were worked out from the eighteenth test alone. The older tests, which
+had not been used, check them:
 
-The last two were not used to find the rules. Each program was compared from every place
-of the rhythm it could have started at, as the real one is not known. Of the 50 programs
-of the first row that still differ, 24 are the exception above, 12 use an address above
-2 GB, and the others slip by a cycle now and then.
+| Programs without any difference | At first | With the odd moment | Now |
+|---|---|---|---|
+| The seventh card test, loads repeated 8,000 times | 13 of 18 | 16 of 18 | 18 of 18 |
+| The eighth card test, loads | 94 of 108 | 104 of 108 | 108 of 108 |
+| The ninth card test, loops | 15 of 36 | 32 of 36 | 36 of 36 |
+| The ninth card test, loads and stores | 15 of 348 | 298 of 348 | 336 of 348 |
+| The tenth card test, the odd moment | | | 104 of 104 |
+| The tenth card test, jumps and pairs of accesses | | | 478 of 501 |
+
+Each program was compared from every place of the rhythm it could have started at, as the
+real one is not known. What is left:
+
+- The 12 of the ninth test use addresses above 2 GB. The result and the conditions are
+  right, but the time is not: such an access takes more than 16 cycles on the card, and not
+  always the same number. No software is known to use these addresses.
+- The 23 of the tenth test take 12 cycles or more. They were timed with the multiplication
+  unit, which cannot tell 14 cycles from 15, or 16 from more. They show nothing either way.
+
+### Conditions when a product is read late
+
+Conditions 0, 5 and 6 after reading a product or quotient are those of the operation. If
+something else was calculated in between, they are not. After an addition, subtraction or
+comparison, "less" is the one that left. After a shift it is the opposite of the sign of
+what was shifted, and 0 after a shift by 0. There is no overflow in either case. This is
+odd, but all 207 random series agree with it, among them the one that could not be
+explained before (`eighteenth-test`, part 5, takes it apart instruction by instruction).
 
 ### The palette of the real VGA
 

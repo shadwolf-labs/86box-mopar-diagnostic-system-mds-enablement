@@ -101,13 +101,24 @@ dcp_memory_done(uint32_t cycle, uint32_t count)
 
 /* DCP: one cycle per instruction word. Each is fetched during the first cycle of
    the word before, or after a jump during the last cycle of the jump. So a refresh
-   is hidden if the word before takes long enough. */
+   is hidden if the word before takes long enough.
+
+   CARD: a load that a refresh has held up is made in the first cycle after it. If
+   this word is fetched in the same cycle it has to wait; load() works out how long. */
 static uint16_t
 fetch(dcp_t *dcp)
 {
-    const uint16_t val   = dcp->bus.fetch(dcp->bus.priv, dcp->pc);
-    const uint32_t ready = after_refresh((dcp->pc == dcp->next_pc) ? dcp->last_word : (dcp->clock - 1)) + 1;
+    const uint16_t val    = dcp->bus.fetch(dcp->bus.priv, dcp->pc);
+    const int      jumped = (dcp->pc != dcp->next_pc);
+    const uint32_t due    = jumped ? (dcp->clock - 1) : dcp->last_word;
+    uint32_t       ready  = after_refresh(due) + 1;
 
+    if (ready == dcp->load_done) {
+        if (jumped)
+            ready += dcp->target_waits;
+        else if (due != (ready - 1))
+            ready += dcp->word_waits;
+    }
     if ((int32_t) (ready - dcp->clock) > 0)
         dcp->clock = ready;
     dcp->last_word = dcp->clock;
@@ -148,6 +159,10 @@ set_arithmetic(dcp_t *dcp, uint32_t val, int carry, int overflow)
     dcp->overflow = overflow;
     dcp->lt       = dcp->neg ^ overflow;
     dcp->gt       = !dcp->lt && !dcp->eq;
+
+    /* CARD: seen when a product is read later, see the instructions at 90h. */
+    dcp->unit_lt       = dcp->lt;
+    dcp->unit_overflow = 0;
 }
 
 /* Exchange, multiply and divide always leave the same conditions. */
@@ -249,6 +264,7 @@ static uint32_t
 io_read(dcp_t *dcp, uint8_t reg)
 {
     uint32_t begun;
+    uint32_t val;
 
     switch (reg) {
         case DCP_IO_FLAGS:
@@ -264,7 +280,9 @@ io_read(dcp_t *dcp, uint8_t reg)
         case DCP_IO_SCAN:
             return leading_zeros(dcp->result);
         default:
-            return dcp->bus.io_read(dcp->bus.priv, reg);
+            val             = dcp->bus.io_read(dcp->bus.priv, reg);
+            dcp->access_end = dcp->clock + 1; /* CARD: counts like a load, see there */
+            return val;
     }
 }
 
@@ -420,9 +438,6 @@ op_shift(dcp_t *dcp, int row, int r, uint32_t n)
     int            carry  = 0;
 
     dcp->shifted = old;
-    /* CARD: a product read after a shift no longer brings its conditions. */
-    dcp->unit_lt       = 0;
-    dcp->unit_overflow = 0;
     if (row == 6) {
         /* CARD: changes no register. Signed comparison is worked out again
            from the sign and the overflow, which a load leaves otherwise. */
@@ -462,6 +477,11 @@ op_shift(dcp_t *dcp, int row, int r, uint32_t n)
     }
     set_result(dcp, dcp->r[r]);
     dcp->carry = carry;
+
+    /* CARD: seen when a product is read later. No reason for this is known, but it
+       agrees with all 207 series of random instructions that were run. */
+    dcp->unit_lt       = (n != 0) && !dcp->neg;
+    dcp->unit_overflow = 0;
 }
 
 /* THE MULTIPLY AND DIVIDE UNIT
@@ -838,9 +858,14 @@ op_register(dcp_t *dcp, uint16_t op)
         op_column(dcp, column, row, r, val);
 }
 
+/* CARD: a store of 32 bits whose end is held up by a refresh is finished one cycle
+   earlier if the next access has been waiting for it since the refresh began. */
 static void
 wait_for_memory(dcp_t *dcp)
 {
+    if (dcp->store_held && ((int32_t) (dcp->memory_done - dcp->clock) > REFRESH_CYCLES))
+        dcp->memory_done--;
+    dcp->store_held = 0;
     if ((int32_t) (dcp->memory_done - dcp->clock) > 0)
         dcp->clock = dcp->memory_done;
 }
@@ -876,15 +901,26 @@ static uint32_t
 load(dcp_t *dcp, uint32_t addr, int size)
 {
     uint32_t val;
+    int      held;
+    int      follows;
 
     wait_for_memory(dcp);
     /* CARD: 3 cycles, or 2 up to a halfword. Only the last one needs the memory. If a
        refresh holds it up the processor goes on, and the next access waits. */
     dcp->clock += (size == 4) ? 1 : 0;
     dcp->memory_done = dcp_memory_done(dcp->clock, 1);
-    if ((size < 4) && (dcp->memory_done != (dcp->clock + 1)))
-        dcp->memory_done++; /* from the speed of a row of such loads */
+
+    /* CARD: what such a load costs the instruction that is fetched in the same cycle:
+       one cycle at the target of a jump if 32 bits are loaded, and one more, also
+       without a jump, if the access before ended just before the refresh. */
+    held    = (dcp->memory_done != (dcp->clock + 1));
+    follows = held && ((dcp->access_end % REFRESH_PERIOD) == (REFRESH_PERIOD - 1))
+        && ((dcp->clock - dcp->access_end) <= REFRESH_CYCLES);
+    dcp->load_done    = dcp->memory_done;
+    dcp->word_waits   = follows && (size == 4);
+    dcp->target_waits = follows + (held && (size == 4));
     dcp->clock++;
+    dcp->access_end = dcp->clock;
 
     if ((size == 4) && (addr & 2))
         return (dcp->upper << 16) | dcp->bus.read(dcp->bus.priv, addr & ~1u, 2);
@@ -900,7 +936,9 @@ store(dcp_t *dcp, uint32_t addr, uint32_t val, int size)
        has to wait for it. */
     wait_for_memory(dcp);
     refresh_collision(dcp, dcp->clock + 1);
-    dcp->memory_done = dcp_memory_done(dcp->clock + ((size == 4) ? 2 : 1), 1);
+    dcp->access_end  = dcp->clock + ((size == 4) ? 2 : 1);
+    dcp->memory_done = dcp_memory_done(dcp->access_end, 1);
+    dcp->store_held  = (size == 4) && ((dcp->access_end % REFRESH_PERIOD) == 0);
     upper_stored(dcp, addr, val, size);
 
     if (size == 1)
@@ -917,9 +955,8 @@ store(dcp_t *dcp, uint32_t addr, uint32_t val, int size)
    CARD: the sign and carry of the address sum are replaced after the access. If a
    refresh begins in the cycle before the access they stay, so that the next
    conditional branch now and then goes the other way. Measured with every kind of load
-   and store that adds to an address, and up to 3 instructions in between. Only a load
-   of 32 bits from 4 bytes before the register did not show it; that is not explained
-   and not emulated. */
+   and store that adds to an address, and up to 3 instructions in between. It does not
+   happen with 16-bit offsets from -3 downwards, whatever the size. */
 static void
 op_memory(dcp_t *dcp, uint16_t op)
 {
@@ -929,9 +966,10 @@ op_memory(dcp_t *dcp, uint16_t op)
     const int            b        = op & 15;
     /* DRV: a register stored through itself is stored as it was before the
        address was stepped; the memory test in the card's ROM relies on it. */
-    const uint32_t data = dcp->r[d];
-    int            size = sizes[form >> 1];
-    uint32_t       base = 0;
+    const uint32_t data   = dcp->r[d];
+    int            size   = sizes[form >> 1];
+    uint32_t       base   = 0;
+    uint32_t       offset = 0;
     uint32_t       addr;
     int            early;
     uint32_t       val;
@@ -950,11 +988,12 @@ op_memory(dcp_t *dcp, uint16_t op)
         case 0x0e:
             dcp->r[b] -= size;
             addr = dcp->r[b];
-            dcp->clock++; /* CARD: only tried with a load */
+            dcp->clock++; /* CARD */
             break;
         case 0x0f:
-            base = dcp->r[b];
-            addr = base + sext(fetch(dcp), 16);
+            base   = dcp->r[b];
+            offset = sext(fetch(dcp), 16);
+            addr   = base + offset;
             break;
         case 0x10:
             base = dcp->r[b];
@@ -966,7 +1005,7 @@ op_memory(dcp_t *dcp, uint16_t op)
     }
 
     wait_for_memory(dcp);
-    early = ((op >> 11) >= 0x0f) && ((dcp->clock % REFRESH_PERIOD) == 1);
+    early = ((op >> 11) >= 0x0f) && ((dcp->clock % REFRESH_PERIOD) == 1) && ((int32_t) offset >= -2);
 
     if ((form < 6) && (form & 1)) {
         store(dcp, addr, data, size);
@@ -976,17 +1015,27 @@ op_memory(dcp_t *dcp, uint16_t op)
             val = (size == 2) ? (uint32_t) (int16_t) data : data;
     } else {
         val = load(dcp, addr, size);
+        /* CARD: one more if a refresh begins together with this instruction. */
+        if (((op >> 11) == 0x0e) && (size == 4) && ((dcp->last_word % REFRESH_PERIOD) == 0))
+            dcp->clock++;
         if (form >= 6)
             val = sext(val, size * 8);
         dcp->r[d] = val;
     }
 
-    /* Zero and sign follow the data. The others come from the address calculation.
-       CARD: Carry is set if nothing is added. "Less" is the opposite of the sign of a
-       sum; only one address above 2 GB was tried. */
+    /* Zero and sign follow the data, the others the address. CARD: without an offset
+       carry is set and "less" is the top bit of the address. With one, carry is the
+       top bit and "less" the opposite. Both were measured below and above 2 GB. With
+       the two forms that step the address, neither is set; only tried below. */
     set_result(dcp, val);
-    dcp->carry = (op >> 11) == 0x0c;
-    dcp->lt    = ((op >> 11) >= 0x0f) && !(addr >> 31);
+    dcp->lt = 0;
+    if ((op >> 11) == 0x0c) {
+        dcp->carry = 1;
+        dcp->lt    = addr >> 31;
+    } else if ((op >> 11) >= 0x0f) {
+        dcp->carry = addr >> 31;
+        dcp->lt    = !dcp->carry;
+    }
     if (early) {
         dcp->carry = addr < base;
         dcp->lt    = addr >> 31;
@@ -1077,7 +1126,8 @@ execute(dcp_t *dcp, uint16_t op)
                 /* CARD: after a product or quotient is read, at once or later,
                    conditions 0, 5 and 6 are those of the operation: whether it
                    did not fit, and whether the signs of its operands differ
-                   (also if it is unsigned), allowing for overflow as usual. */
+                   (also if it is unsigned), allowing for overflow as usual. A later
+                   calculation or shift changes what is kept for this. */
                 if (((op >> 4) & 126) == DCP_IO_RH) {
                     dcp->overflow = dcp->unit_overflow;
                     dcp->lt       = dcp->unit_lt ^ dcp->unit_overflow;
@@ -1096,6 +1146,7 @@ execute(dcp_t *dcp, uint16_t op)
                     if (op & 0x0200)
                         push(dcp, dcp->pc);
                     dcp->pc = dcp->r[r];
+                    dcp->clock++;
                 }
             } else {
                 /* A0: loop like BF, but the next instruction is executed first

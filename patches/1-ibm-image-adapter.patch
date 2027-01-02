@@ -1,4 +1,4 @@
-From e43ef293617b44453d7bdb07f9855c16318ae922 Mon Sep 17 00:00:00 2001
+From 074d0a8954a0e4990f538517b7c0bc7c8c252c5d Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 27 Dec 2026 16:19:07 +0000
 Subject: [PATCH 1/3] video: IBM PS/2 Image Adapter/A
@@ -10,7 +10,7 @@ the card, which receives the picture of the VGA.
  src/86box.c                          |    1 +
  src/config.c                         |    6 +
  src/include/86box/86box.h            |    1 +
- src/include/86box/vid_ibm_dcp.h      |  134 +++
+ src/include/86box/vid_ibm_dcp.h      |  139 +++
  src/include/86box/vid_ibm_ia.h       |   23 +
  src/include/86box/vid_ibm_ia_host.h  |  242 +++++
  src/include/86box/vid_ibm_ia_pixel.h |   63 ++
@@ -20,15 +20,15 @@ the card, which receives the picture of the VGA.
  src/qt/qt_settingsdisplay.ui         |   16 +
  src/qt/qt_vmmanager_system.cpp       |    2 +
  src/video/CMakeLists.txt             |    6 +
- src/video/vid_ibm_dcp.c              | 1252 ++++++++++++++++++++++++++
- src/video/vid_ibm_ia.c               |  672 ++++++++++++++
+ src/video/vid_ibm_dcp.c              | 1303 ++++++++++++++++++++++++++
+ src/video/vid_ibm_ia.c               |  672 +++++++++++++
  src/video/vid_ibm_ia_host.c          | 1150 +++++++++++++++++++++++
- src/video/vid_ibm_ia_pixel.c         |  567 ++++++++++++
+ src/video/vid_ibm_ia_pixel.c         |  567 +++++++++++
  src/video/vid_table.c                |    3 +
  tests/video/CMakeLists.txt           |   21 +
- tests/video/vid_ibm_dcp_test.c       |  366 ++++++++
- tests/video/vid_ibm_ia_test.c        |  555 ++++++++++++
- 21 files changed, 5111 insertions(+)
+ tests/video/vid_ibm_dcp_test.c       |  469 +++++++++
+ tests/video/vid_ibm_ia_test.c        |  555 +++++++++++
+ 21 files changed, 5270 insertions(+)
  create mode 100644 src/include/86box/vid_ibm_dcp.h
  create mode 100644 src/include/86box/vid_ibm_ia.h
  create mode 100644 src/include/86box/vid_ibm_ia_host.h
@@ -90,10 +90,10 @@ index 0bff5f8c7f..64def3c65a 100644
  extern uint32_t isa_mem_size;               /* (C) memory size (ISA Memory Cards) */
 diff --git a/src/include/86box/vid_ibm_dcp.h b/src/include/86box/vid_ibm_dcp.h
 new file mode 100644
-index 0000000000..fbfd8a48f3
+index 0000000000..d0b8b6a8c4
 --- /dev/null
 +++ b/src/include/86box/vid_ibm_dcp.h
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,139 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -191,7 +191,7 @@ index 0000000000..fbfd8a48f3
 +    uint32_t   flags;
 +    dcp_unit_t unit; /* multiplies and divides; its result is RH and RL */
 +    uint32_t   loop;
-+    int        unit_lt;       /* the signs of its operands differ */
++    int        unit_lt;       /* the signs of its operands differ, or see the source */
 +    int        unit_overflow; /* the quotient does not fit */
 +    uint32_t   delay_pc;      /* where a loop with delay (A0) goes on */
 +    int        delay;         /* after so many instructions */
@@ -204,16 +204,21 @@ index 0000000000..fbfd8a48f3
 +    uint8_t    gt;
 +    uint8_t    carry;
 +    uint8_t    overflow;
-+    uint32_t   result;      /* last result, for DCP_IO_SCAN */
-+    int        host_busy;   /* see dcp_host_busy() */
-+    int        ready;       /* instructions since flag 17 was cleared */
-+    uint32_t   upper;       /* upper half of the last longword loaded */
-+    uint32_t   shifted;     /* the operand of the last shift */
-+    int        exchanged;   /* register just exchanged with itself, or -1 */
-+    uint32_t   clock;       /* cycles executed, free-running */
-+    uint32_t   last_word;   /* when the last instruction word was begun */
-+    uint32_t   next_pc;     /* and the address after it */
-+    uint32_t   memory_done; /* when the last load or store is finished */
++    uint32_t   result;       /* last result, for DCP_IO_SCAN */
++    int        host_busy;    /* see dcp_host_busy() */
++    int        ready;        /* instructions since flag 17 was cleared */
++    uint32_t   upper;        /* upper half of the last longword loaded */
++    uint32_t   shifted;      /* the operand of the last shift */
++    int        exchanged;    /* register just exchanged with itself, or -1 */
++    uint32_t   clock;        /* cycles executed, free-running */
++    uint32_t   last_word;    /* when the last instruction word was begun */
++    uint32_t   next_pc;      /* and the address after it */
++    uint32_t   memory_done;  /* when the last load or store is finished */
++    uint32_t   load_done;    /* the same for the last load */
++    uint32_t   access_end;   /* and the last cycle of an access without a refresh */
++    int        store_held;   /* a refresh begins where the last store should end */
++    int        word_waits;   /* cycles lost if the next word is fetched during a load */
++    int        target_waits; /* that a refresh has held up, and after a jump */
 +    dcp_stop_t stop;
 +    dcp_bus_t  bus;
 +} dcp_t;
@@ -776,10 +781,10 @@ index f774143364..0309c6cd3d 100644
      vid_xga.c
 diff --git a/src/video/vid_ibm_dcp.c b/src/video/vid_ibm_dcp.c
 new file mode 100644
-index 0000000000..6647839ef1
+index 0000000000..20fb234773
 --- /dev/null
 +++ b/src/video/vid_ibm_dcp.c
-@@ -0,0 +1,1252 @@
+@@ -0,0 +1,1303 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -883,13 +888,24 @@ index 0000000000..6647839ef1
 +
 +/* DCP: one cycle per instruction word. Each is fetched during the first cycle of
 +   the word before, or after a jump during the last cycle of the jump. So a refresh
-+   is hidden if the word before takes long enough. */
++   is hidden if the word before takes long enough.
++
++   CARD: a load that a refresh has held up is made in the first cycle after it. If
++   this word is fetched in the same cycle it has to wait; load() works out how long. */
 +static uint16_t
 +fetch(dcp_t *dcp)
 +{
-+    const uint16_t val   = dcp->bus.fetch(dcp->bus.priv, dcp->pc);
-+    const uint32_t ready = after_refresh((dcp->pc == dcp->next_pc) ? dcp->last_word : (dcp->clock - 1)) + 1;
++    const uint16_t val    = dcp->bus.fetch(dcp->bus.priv, dcp->pc);
++    const int      jumped = (dcp->pc != dcp->next_pc);
++    const uint32_t due    = jumped ? (dcp->clock - 1) : dcp->last_word;
++    uint32_t       ready  = after_refresh(due) + 1;
 +
++    if (ready == dcp->load_done) {
++        if (jumped)
++            ready += dcp->target_waits;
++        else if (due != (ready - 1))
++            ready += dcp->word_waits;
++    }
 +    if ((int32_t) (ready - dcp->clock) > 0)
 +        dcp->clock = ready;
 +    dcp->last_word = dcp->clock;
@@ -930,6 +946,10 @@ index 0000000000..6647839ef1
 +    dcp->overflow = overflow;
 +    dcp->lt       = dcp->neg ^ overflow;
 +    dcp->gt       = !dcp->lt && !dcp->eq;
++
++    /* CARD: seen when a product is read later, see the instructions at 90h. */
++    dcp->unit_lt       = dcp->lt;
++    dcp->unit_overflow = 0;
 +}
 +
 +/* Exchange, multiply and divide always leave the same conditions. */
@@ -1031,6 +1051,7 @@ index 0000000000..6647839ef1
 +io_read(dcp_t *dcp, uint8_t reg)
 +{
 +    uint32_t begun;
++    uint32_t val;
 +
 +    switch (reg) {
 +        case DCP_IO_FLAGS:
@@ -1046,7 +1067,9 @@ index 0000000000..6647839ef1
 +        case DCP_IO_SCAN:
 +            return leading_zeros(dcp->result);
 +        default:
-+            return dcp->bus.io_read(dcp->bus.priv, reg);
++            val             = dcp->bus.io_read(dcp->bus.priv, reg);
++            dcp->access_end = dcp->clock + 1; /* CARD: counts like a load, see there */
++            return val;
 +    }
 +}
 +
@@ -1202,9 +1225,6 @@ index 0000000000..6647839ef1
 +    int            carry  = 0;
 +
 +    dcp->shifted = old;
-+    /* CARD: a product read after a shift no longer brings its conditions. */
-+    dcp->unit_lt       = 0;
-+    dcp->unit_overflow = 0;
 +    if (row == 6) {
 +        /* CARD: changes no register. Signed comparison is worked out again
 +           from the sign and the overflow, which a load leaves otherwise. */
@@ -1244,6 +1264,11 @@ index 0000000000..6647839ef1
 +    }
 +    set_result(dcp, dcp->r[r]);
 +    dcp->carry = carry;
++
++    /* CARD: seen when a product is read later. No reason for this is known, but it
++       agrees with all 207 series of random instructions that were run. */
++    dcp->unit_lt       = (n != 0) && !dcp->neg;
++    dcp->unit_overflow = 0;
 +}
 +
 +/* THE MULTIPLY AND DIVIDE UNIT
@@ -1620,9 +1645,14 @@ index 0000000000..6647839ef1
 +        op_column(dcp, column, row, r, val);
 +}
 +
++/* CARD: a store of 32 bits whose end is held up by a refresh is finished one cycle
++   earlier if the next access has been waiting for it since the refresh began. */
 +static void
 +wait_for_memory(dcp_t *dcp)
 +{
++    if (dcp->store_held && ((int32_t) (dcp->memory_done - dcp->clock) > REFRESH_CYCLES))
++        dcp->memory_done--;
++    dcp->store_held = 0;
 +    if ((int32_t) (dcp->memory_done - dcp->clock) > 0)
 +        dcp->clock = dcp->memory_done;
 +}
@@ -1658,15 +1688,26 @@ index 0000000000..6647839ef1
 +load(dcp_t *dcp, uint32_t addr, int size)
 +{
 +    uint32_t val;
++    int      held;
++    int      follows;
 +
 +    wait_for_memory(dcp);
 +    /* CARD: 3 cycles, or 2 up to a halfword. Only the last one needs the memory. If a
 +       refresh holds it up the processor goes on, and the next access waits. */
 +    dcp->clock += (size == 4) ? 1 : 0;
 +    dcp->memory_done = dcp_memory_done(dcp->clock, 1);
-+    if ((size < 4) && (dcp->memory_done != (dcp->clock + 1)))
-+        dcp->memory_done++; /* from the speed of a row of such loads */
++
++    /* CARD: what such a load costs the instruction that is fetched in the same cycle:
++       one cycle at the target of a jump if 32 bits are loaded, and one more, also
++       without a jump, if the access before ended just before the refresh. */
++    held    = (dcp->memory_done != (dcp->clock + 1));
++    follows = held && ((dcp->access_end % REFRESH_PERIOD) == (REFRESH_PERIOD - 1))
++        && ((dcp->clock - dcp->access_end) <= REFRESH_CYCLES);
++    dcp->load_done    = dcp->memory_done;
++    dcp->word_waits   = follows && (size == 4);
++    dcp->target_waits = follows + (held && (size == 4));
 +    dcp->clock++;
++    dcp->access_end = dcp->clock;
 +
 +    if ((size == 4) && (addr & 2))
 +        return (dcp->upper << 16) | dcp->bus.read(dcp->bus.priv, addr & ~1u, 2);
@@ -1682,7 +1723,9 @@ index 0000000000..6647839ef1
 +       has to wait for it. */
 +    wait_for_memory(dcp);
 +    refresh_collision(dcp, dcp->clock + 1);
-+    dcp->memory_done = dcp_memory_done(dcp->clock + ((size == 4) ? 2 : 1), 1);
++    dcp->access_end  = dcp->clock + ((size == 4) ? 2 : 1);
++    dcp->memory_done = dcp_memory_done(dcp->access_end, 1);
++    dcp->store_held  = (size == 4) && ((dcp->access_end % REFRESH_PERIOD) == 0);
 +    upper_stored(dcp, addr, val, size);
 +
 +    if (size == 1)
@@ -1699,9 +1742,8 @@ index 0000000000..6647839ef1
 +   CARD: the sign and carry of the address sum are replaced after the access. If a
 +   refresh begins in the cycle before the access they stay, so that the next
 +   conditional branch now and then goes the other way. Measured with every kind of load
-+   and store that adds to an address, and up to 3 instructions in between. Only a load
-+   of 32 bits from 4 bytes before the register did not show it; that is not explained
-+   and not emulated. */
++   and store that adds to an address, and up to 3 instructions in between. It does not
++   happen with 16-bit offsets from -3 downwards, whatever the size. */
 +static void
 +op_memory(dcp_t *dcp, uint16_t op)
 +{
@@ -1711,9 +1753,10 @@ index 0000000000..6647839ef1
 +    const int            b        = op & 15;
 +    /* DRV: a register stored through itself is stored as it was before the
 +       address was stepped; the memory test in the card's ROM relies on it. */
-+    const uint32_t data = dcp->r[d];
-+    int            size = sizes[form >> 1];
-+    uint32_t       base = 0;
++    const uint32_t data   = dcp->r[d];
++    int            size   = sizes[form >> 1];
++    uint32_t       base   = 0;
++    uint32_t       offset = 0;
 +    uint32_t       addr;
 +    int            early;
 +    uint32_t       val;
@@ -1732,11 +1775,12 @@ index 0000000000..6647839ef1
 +        case 0x0e:
 +            dcp->r[b] -= size;
 +            addr = dcp->r[b];
-+            dcp->clock++; /* CARD: only tried with a load */
++            dcp->clock++; /* CARD */
 +            break;
 +        case 0x0f:
-+            base = dcp->r[b];
-+            addr = base + sext(fetch(dcp), 16);
++            base   = dcp->r[b];
++            offset = sext(fetch(dcp), 16);
++            addr   = base + offset;
 +            break;
 +        case 0x10:
 +            base = dcp->r[b];
@@ -1748,7 +1792,7 @@ index 0000000000..6647839ef1
 +    }
 +
 +    wait_for_memory(dcp);
-+    early = ((op >> 11) >= 0x0f) && ((dcp->clock % REFRESH_PERIOD) == 1);
++    early = ((op >> 11) >= 0x0f) && ((dcp->clock % REFRESH_PERIOD) == 1) && ((int32_t) offset >= -2);
 +
 +    if ((form < 6) && (form & 1)) {
 +        store(dcp, addr, data, size);
@@ -1758,17 +1802,27 @@ index 0000000000..6647839ef1
 +            val = (size == 2) ? (uint32_t) (int16_t) data : data;
 +    } else {
 +        val = load(dcp, addr, size);
++        /* CARD: one more if a refresh begins together with this instruction. */
++        if (((op >> 11) == 0x0e) && (size == 4) && ((dcp->last_word % REFRESH_PERIOD) == 0))
++            dcp->clock++;
 +        if (form >= 6)
 +            val = sext(val, size * 8);
 +        dcp->r[d] = val;
 +    }
 +
-+    /* Zero and sign follow the data. The others come from the address calculation.
-+       CARD: Carry is set if nothing is added. "Less" is the opposite of the sign of a
-+       sum; only one address above 2 GB was tried. */
++    /* Zero and sign follow the data, the others the address. CARD: without an offset
++       carry is set and "less" is the top bit of the address. With one, carry is the
++       top bit and "less" the opposite. Both were measured below and above 2 GB. With
++       the two forms that step the address, neither is set; only tried below. */
 +    set_result(dcp, val);
-+    dcp->carry = (op >> 11) == 0x0c;
-+    dcp->lt    = ((op >> 11) >= 0x0f) && !(addr >> 31);
++    dcp->lt = 0;
++    if ((op >> 11) == 0x0c) {
++        dcp->carry = 1;
++        dcp->lt    = addr >> 31;
++    } else if ((op >> 11) >= 0x0f) {
++        dcp->carry = addr >> 31;
++        dcp->lt    = !dcp->carry;
++    }
 +    if (early) {
 +        dcp->carry = addr < base;
 +        dcp->lt    = addr >> 31;
@@ -1859,7 +1913,8 @@ index 0000000000..6647839ef1
 +                /* CARD: after a product or quotient is read, at once or later,
 +                   conditions 0, 5 and 6 are those of the operation: whether it
 +                   did not fit, and whether the signs of its operands differ
-+                   (also if it is unsigned), allowing for overflow as usual. */
++                   (also if it is unsigned), allowing for overflow as usual. A later
++                   calculation or shift changes what is kept for this. */
 +                if (((op >> 4) & 126) == DCP_IO_RH) {
 +                    dcp->overflow = dcp->unit_overflow;
 +                    dcp->lt       = dcp->unit_lt ^ dcp->unit_overflow;
@@ -1878,6 +1933,7 @@ index 0000000000..6647839ef1
 +                    if (op & 0x0200)
 +                        push(dcp, dcp->pc);
 +                    dcp->pc = dcp->r[r];
++                    dcp->clock++;
 +                }
 +            } else {
 +                /* A0: loop like BF, but the next instruction is executed first
@@ -4487,10 +4543,10 @@ index 1e460c0c60..a49e012158 100644
          vid_svga_core_test.c
 diff --git a/tests/video/vid_ibm_dcp_test.c b/tests/video/vid_ibm_dcp_test.c
 new file mode 100644
-index 0000000000..010f51fcfb
+index 0000000000..4de341b150
 --- /dev/null
 +++ b/tests/video/vid_ibm_dcp_test.c
-@@ -0,0 +1,366 @@
+@@ -0,0 +1,469 @@
 +/*
 + * 86Box    A hypervisor and IBM PC system emulator that specializes in
 + *          running old operating systems and software designed for IBM
@@ -4840,6 +4896,109 @@ index 0000000000..010f51fcfb
 +        (void) dcp_run(&dcp, 1);
 +        if ((dcp.carry != early) || (dcp.lt == early) || (dcp.gt != early)) {
 +            printf("load %u cycles after a refresh: %d %d %d\n", begun % 131, dcp.carry, dcp.lt, dcp.gt);
++            failures++;
++        }
++
++        dcp_reset(&dcp); /* not with offsets below -2 */
++        code[1]   = 0xfffd;
++        dcp.r[1]  = 0x103;
++        dcp.clock = begun;
++        (void) dcp_run(&dcp, 1);
++        if (dcp.carry || !dcp.lt || dcp.gt) {
++            printf("load at -3, %u cycles after a refresh: %d %d %d\n", begun % 131, dcp.carry, dcp.lt, dcp.gt);
++            failures++;
++        }
++    }
++
++    /* CARD: what a load or store costs when a refresh holds it up. Cycles are counted
++       from the start of the first instruction, "before" cycles before the refresh,
++       to the one after the last. All were measured. */
++    static const struct {
++        uint16_t    words[9];
++        int         count;
++        uint32_t    before;
++        uint32_t    cycles;
++        const char *what;
++    } held[] = {
++        { { 0xe7ff, 0xe7ff, 0xe7ff, 0x64ba, 0xc701, 0xe7ff, 0xe7ff, 0xe7ff },         8, 4, 10, "load 32, jump"        },
++        { { 0xe7ff, 0xe7ff, 0xe7ff, 0x62ba, 0xc701, 0xe7ff, 0xe7ff, 0xe7ff, 0xe7ff }, 9, 4, 10, "load 16, jump"        },
++        { { 0xe7ff, 0xe7ff, 0xe7ff, 0x64ba, 0xe7ff, 0x64ba, 0xe7ff },                 7, 7, 12, "load, load"           },
++        { { 0xe7ff, 0xe7ff, 0xe7ff, 0x63ba, 0xe7ff, 0x64ba, 0xe7ff, 0xe7ff },         8, 6, 11, "store, load"          },
++        { { 0xe7ff, 0x914b, 0xe7ff, 0x64ba, 0xe7ff, 0xe7ff, 0xe7ff },                 7, 4, 11, "read a port, load"    },
++        { { 0xe7ff, 0xe7ff, 0x7bba, 0x0004, 0x7cba, 0x0004, 0xc701, 0xe7ff, 0xe7ff }, 9, 6, 12, "store, load, jump"    },
++        { { 0xe7ff, 0xe7ff, 0xe7ff, 0x65ba, 0xe7ff, 0x61bd, 0xe7ff, 0xe7ff, 0xe7ff }, 9, 6, 11, "store 32, store"      },
++        { { 0xe7ff, 0xe7ff, 0xe7ff, 0x65ba, 0xc701, 0xe7ff, 0x64ba, 0xe7ff },         8, 6, 12, "store 32, jump, load" },
++        { { 0xe7ff, 0xe7ff, 0xe7ff, 0xe7ff, 0x74ba, 0xe7ff, 0xe7ff, 0xe7ff, 0xe7ff }, 9, 4, 12, "load, stepping down"  }
++    };
++
++    for (size_t i = 0; i < sizeof(held) / sizeof(held[0]); i++) {
++        dcp_reset(&dcp);
++        code[0] = 0xe7ff;
++        for (int j = 0; j < held[i].count; j++)
++            code[j + 1] = held[i].words[j];
++        code[held[i].count + 1] = 0xe7ff;
++        dcp.r[10]               = 0x20;
++        dcp.r[13]               = 0x40;
++        dcp.clock               = 131 - held[i].before - 1;
++        while (dcp.pc < (uint32_t) (2 * held[i].count + 4))
++            (void) dcp_run(&dcp, 1);
++        dcp.clock -= 131 - held[i].before + 2;
++        if (dcp.clock != held[i].cycles) {
++            printf("%s: %u cycles instead of %u\n", held[i].what, dcp.clock, held[i].cycles);
++            failures++;
++        }
++    }
++
++    /* CARD: the conditions that come from the address of a load. */
++    static const struct {
++        uint16_t op;
++        uint32_t base;
++        int      carry;
++        int      lt;
++    } address[] = {
++        { 0x64b1, 0x00000020, 1, 0 },
++        { 0x64b1, 0x80000020, 1, 1 },
++        { 0x7cb1, 0x00000020, 0, 1 },
++        { 0x7cb1, 0x80000020, 1, 0 }
++    };
++
++    for (size_t i = 0; i < sizeof(address) / sizeof(address[0]); i++) {
++        dcp_reset(&dcp);
++        code[0]   = address[i].op;
++        code[1]   = 4;
++        dcp.r[1]  = address[i].base;
++        dcp.clock = 20;
++        (void) dcp_run(&dcp, 1);
++        if ((dcp.carry != address[i].carry) || (dcp.lt != address[i].lt) || (dcp.gt == address[i].lt)) {
++            printf("conditions of %04x at %08x: %d %d %d\n", address[i].op, address[i].base, dcp.carry, dcp.lt, dcp.gt);
++            failures++;
++        }
++    }
++
++    /* CARD: "less" when a product is read after something else was calculated. */
++    static const struct {
++        uint16_t op;
++        int      lt;
++    } between[] = {
++        { 0xe7ff, 1 }, /* nothing: the signs of the operands differ */
++        { 0x2314, 1 }, /* r4 <<= 1, positive */
++        { 0x2315, 0 }, /* r5 <<= 1, negative */
++        { 0x2304, 0 }  /* a shift by 0 */
++    };
++
++    for (size_t i = 0; i < sizeof(between) / sizeof(between[0]); i++) {
++        dcp_reset(&dcp);
++        code[0]   = 0x3521; /* r1 = -2 times r2 = 3 */
++        code[1]   = between[i].op;
++        code[2]   = 0x9096; /* r6 = the product */
++        dcp.r[1]  = (uint32_t) -2;
++        dcp.r[2]  = 3;
++        dcp.r[4]  = 1;
++        dcp.r[5]  = 0xc0000000;
++        dcp.clock = 20;
++        (void) dcp_run(&dcp, 3);
++        if (dcp.lt != between[i].lt) {
++            printf("a product read after %04x: %d\n", between[i].op, dcp.lt);
 +            failures++;
 +        }
 +    }
